@@ -100,10 +100,10 @@ async function getStopID(stop) {
     return stop;
 }
 
-let lastUpdate;
 async function getStopData(res, stop) {
     let d = Date.now();
     let Data;
+    let lastUpdate;
     const stopInfo = await getStopID(stop);
     const plannedTimes = await findCurrentTrips(stopInfo);
     try {
@@ -143,12 +143,10 @@ async function useStopData(Data, stopInfo, plannedTimes) {
         for (let index = 0; index < trips.length; index++) {
             let trip = trips[index].trip_update;
             if (trip.trip.trip_id == plannedTrip) {
-                console.log(`${Date(d)}: -I- got gtfs data for trip ${plannedTrip}`);
                 plannedTimes[`${trip.trip.trip_id}`].real_time = true;
                 for (let index = 0; index < trip.stop_time_update.length; index++) {
                     if (trip.stop_time_update[index].stop_id == stopInfo.stop_id && trip.stop_time_update[index].schedule_relationship != `SKIPPED`) {
-                        console.log(`${Date(d)}: -I- got gtfs data for stop ${stopInfo.stop_name}`);
-                        console.log(trip.stop_time_update[index])
+                        console.log(`${Date(d)}: -I- got gtfs data for route ${plannedTimes[`${trip.trip.trip_id}`].route_name} at stop stop ${stopInfo.stop_name}`);
                         if (trip.stop_time_update[index].departure != null || trip.stop_time_update[index].departure != undefined) {
                             let newTime = parseInt(plannedTimes[`${trip.trip.trip_id}`].departure_time.substr(3, 2)) + parseInt((trip.stop_time_update[index].departure.delay));
                             plannedTimes[`${trip.trip.trip_id}`].departure_time = `${plannedTimes[`${trip.trip.trip_id}`].departure_time.substr(0, 2)}:${newTime}:00`;
@@ -232,18 +230,23 @@ async function findCurrentTrips(stopInfo) {
     console.log(`${Date(d)}: -I- refining found trips`);
     for (let index = 0; index < temp_trips.length; index++) {
         let stop = temp_trips[index];
-            console.log(`${Date(d)}: -I- added trip to refined list ${stop.trip_id}`);
-            temp_trips_filtered.push(stop);
-            finalPlannedData.trips.push(stop.trip_id);
-            finalPlannedData[`${stop.trip_id}`] = {
-                "trip_id": `${stop.trip_id}`,
-                "stop_id": `${stop.stop_id}`,
-                "departure_time": `${stop.departure_time}`,
-                "stop_headsign": `${stop.stop_headsign}`,
-                "real_time": false,
-            };
+        temp_trips_filtered.push(stop);
+        finalPlannedData.trips.push(stop.trip_id);
+        finalPlannedData[`${stop.trip_id}`] = {
+            "trip_id": `${stop.trip_id}`,
+            "stop_id": `${stop.stop_id}`,
+            "route_id": `tbd`,
+            "route_name": `tbd`,
+            "departure_time": `${stop.departure_time}`,
+            "mins_to_departure": `tbd`,
+            "stop_headsign": `${stop.stop_headsign}`,
+            "real_time": false,
+        };
     }
+    finalPlannedData = await getStopHeadsign(finalPlannedData);
+    finalPlannedData = await getStopRoute(finalPlannedData);
     finalPlannedData = await sortTripsByDeparture(finalPlannedData, year, month, currentDay);
+    console.log(`${Date(d)}: -I- final trip list complied: ` + finalPlannedData.trips);
     return finalPlannedData;
 }
 
@@ -270,13 +273,13 @@ async function sortTripsByDeparture(finalPlannedData, year, month, day) {
             }
             previousTime = currentTime;
         }
-        for (let index = 0; index < finalPlannedData.trips.length/6; index++) {
+        for (let index = 0; index < finalPlannedData.trips.length / 6; index++) {
             if (lowestTimeTrip == finalPlannedData.trips[index] && soonestSorted == false) {
                 soonestSorted = true;
                 console.log(`${Date(d)}: -I- Sorted soonest trip at index: ${index}`);
             }
         }
-        for (let index = finalPlannedData.trips.length; index > (finalPlannedData.trips.length/6)*5; index--) {
+        for (let index = finalPlannedData.trips.length; index > (finalPlannedData.trips.length / 6) * 5; index--) {
             if (highestTimeTrip == finalPlannedData.trips[index] && latestSorted == false) {
                 latestSorted = true;
                 console.log(`${Date(d)}: -I- Sorted latest trip at index: ${index}`);
@@ -336,4 +339,34 @@ async function shift(input, from, to) {
     numberOfDeletedElm = 0;
     input.splice(to, numberOfDeletedElm, elm);
     return input;
+}
+
+async function getStopHeadsign(finalPlannedData) {
+    let d = Date.now();
+    console.log(`${Date(d)}: -I- Setting Destinations for trips`);
+    for (let index = 0; index < finalPlannedData.trips.length; index++) {
+        let tripId = finalPlannedData.trips[index];
+        for (let index = 0; index < planned_trips.length; index++) {
+            if (tripId == planned_trips[index].trip_id) {
+                finalPlannedData[`${tripId}`].stop_headsign = planned_trips[index].trip_headsign;
+                finalPlannedData[`${tripId}`].route_id = planned_trips[index].route_id;
+            }
+        }
+    }
+    return finalPlannedData;
+}
+
+async function getStopRoute(finalPlannedData) {
+    let d = Date.now();
+    console.log(`${Date(d)}: -I- Setting route names for trips`);
+    for (let index = 0; index < finalPlannedData.trips.length; index++) {
+        let tripId = finalPlannedData.trips[index];
+        let stop = finalPlannedData[`${tripId}`];
+        for (let index = 0; index < routes.length; index++) {
+            if (stop.route_id == routes[index].route_id) {
+                finalPlannedData[`${tripId}`].route_name = routes[index].route_short_name;
+            }
+        }
+    }
+    return finalPlannedData;
 }
