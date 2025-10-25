@@ -222,16 +222,16 @@ async function findCurrentTrips(stopInfo) {
     let finalPlannedData = { trips: [] };
 
     console.log(`${Date(d)}: -I- searching planned stop departures with next 2 hours, from: ${now} until: ${targetTime}`);
-    temp_trips = await getPlannedDepartures(stop_times1, temp_trips, stopInfo, targetTime, time, year, month, currentDay);
-    temp_trips = await getPlannedDepartures(stop_times2, temp_trips, stopInfo, targetTime, time, year, month, currentDay);
-    temp_trips = await getPlannedDepartures(stop_times3, temp_trips, stopInfo, targetTime, time, year, month, currentDay);
-    temp_trips = await getPlannedDepartures(stop_times4, temp_trips, stopInfo, targetTime, time, year, month, currentDay);
-    temp_trips = await getPlannedDepartures(stop_times5, temp_trips, stopInfo, targetTime, time, year, month, currentDay);
-    temp_trips = await getPlannedDepartures(stop_times6, temp_trips, stopInfo, targetTime, time, year, month, currentDay);
-    temp_trips = await getPlannedDepartures(stop_times7, temp_trips, stopInfo, targetTime, time, year, month, currentDay);
-    temp_trips = await getPlannedDepartures(stop_times8, temp_trips, stopInfo, targetTime, time, year, month, currentDay);
-    temp_trips = await getPlannedDepartures(stop_times9, temp_trips, stopInfo, targetTime, time, year, month, currentDay);
-    temp_trips = await getPlannedDepartures(stop_times10, temp_trips, stopInfo, targetTime, time, year, month, currentDay);
+    temp_trips = await getPlannedDepartures(stop_times1, temp_trips, stopInfo, targetTime, time, year, month, currentDay, now);
+    temp_trips = await getPlannedDepartures(stop_times2, temp_trips, stopInfo, targetTime, time, year, month, currentDay, now);
+    temp_trips = await getPlannedDepartures(stop_times3, temp_trips, stopInfo, targetTime, time, year, month, currentDay, now);
+    temp_trips = await getPlannedDepartures(stop_times4, temp_trips, stopInfo, targetTime, time, year, month, currentDay, now);
+    temp_trips = await getPlannedDepartures(stop_times5, temp_trips, stopInfo, targetTime, time, year, month, currentDay, now);
+    temp_trips = await getPlannedDepartures(stop_times6, temp_trips, stopInfo, targetTime, time, year, month, currentDay, now);
+    temp_trips = await getPlannedDepartures(stop_times7, temp_trips, stopInfo, targetTime, time, year, month, currentDay, now);
+    temp_trips = await getPlannedDepartures(stop_times8, temp_trips, stopInfo, targetTime, time, year, month, currentDay, now);
+    temp_trips = await getPlannedDepartures(stop_times9, temp_trips, stopInfo, targetTime, time, year, month, currentDay, now);
+    temp_trips = await getPlannedDepartures(stop_times10, temp_trips, stopInfo, targetTime, time, year, month, currentDay, now);
 
 
     console.log(`${Date(d)}: -I- refining found trips`);
@@ -378,16 +378,20 @@ async function getStopRoute(finalPlannedData) {
     return finalPlannedData;
 }
 
-async function getPlannedDepartures(stop_times, temp_trips, stopInfo, targetTime, time, year, month, currentDay) {
+async function getPlannedDepartures(stop_times, temp_trips, stopInfo, targetTime, time, year, month, currentDay, now) {
+    let d = Date.now();
+    let tempTrips = [];
+    tempTrips = temp_trips;
     for (let index = 0; index < stop_times.length; index++) {
         let stop = stop_times[index];
         if (stop.stop_id == stopInfo.stop_id && stop.pickup_type == 0) {
             time = `${year}-${month}-${currentDay}T${stop.departure_time.substr(0, 5)}`;
             time = new Date(time);
             if (time < targetTime && time >= now) {
-                temp_trips.push(stop);
+                tempTrips.push(stop);
                 console.log(`${Date(d)}: -I- found stop departure with next 2 hours, on trip ${stop.trip_id}`);
             }
         }
     }
+    return tempTrips;
 }
