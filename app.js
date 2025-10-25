@@ -148,7 +148,8 @@ async function useStopData(Data, stopInfo, plannedTimes) {
                 for (let index = 0; index < trip.stop_time_update.length; index++) {
                     if (trip.stop_time_update[index].stop_id == stopInfo.stop_id && trip.stop_time_update[index].schedule_relationship != `SKIPPED`) {
                         console.log(`${Date(d)}: -I- got gtfs data for stop ${stopInfo.stop_name}`);
-                        if (trip.stop_time_update[index].departure.delay != null) {
+                        console.log(trip.stop_time_update[index])
+                        if (trip.stop_time_update[index].departure != null || trip.stop_time_update[index].departure != undefined) {
                             let newTime = parseInt(plannedTimes[`${trip.trip.trip_id}`].departure_time.substr(3, 2)) + parseInt((trip.stop_time_update[index].departure.delay));
                             plannedTimes[`${trip.trip.trip_id}`].departure_time = `${plannedTimes[`${trip.trip.trip_id}`].departure_time.substr(0, 2)}:${newTime}:00`;
                         }
