@@ -1,17 +1,9 @@
 const express = require('express');
 const app = express();
 const { api_key } = require("./config/config.json");
+let csvToJson = require('convert-csv-to-json');
+let stop_times = csvToJson.fieldDelimiter(',').getJsonFromCsv("./config/GTFS/stop_times.csv");
 const { routes } = require("./config/GTFS/routes.json");
-const { stop_times1 } = require("./config/GTFS/stop_times1.json");
-const { stop_times2 } = require("./config/GTFS/stop_times2.json");
-const { stop_times3 } = require("./config/GTFS/stop_times3.json");
-const { stop_times4 } = require("./config/GTFS/stop_times4.json");
-const { stop_times5 } = require("./config/GTFS/stop_times5.json");
-const { stop_times6 } = require("./config/GTFS/stop_times6.json");
-const { stop_times7 } = require("./config/GTFS/stop_times7.json");
-const { stop_times8 } = require("./config/GTFS/stop_times8.json");
-const { stop_times9 } = require("./config/GTFS/stop_times9.json");
-const { stop_times10 } = require("./config/GTFS/stop_times10.json");
 const { stops } = require("./config/GTFS/stops.json");
 const { planned_trips } = require("./config/GTFS/trips.json");
 
@@ -222,17 +214,7 @@ async function findCurrentTrips(stopInfo) {
     let finalPlannedData = { trips: [] };
 
     console.log(`${Date(d)}: -I- searching planned stop departures with next 2 hours, from: ${now} until: ${targetTime}`);
-    temp_trips = await getPlannedDepartures(stop_times1, temp_trips, stopInfo, targetTime, time, year, month, currentDay, now);
-    temp_trips = await getPlannedDepartures(stop_times2, temp_trips, stopInfo, targetTime, time, year, month, currentDay, now);
-    temp_trips = await getPlannedDepartures(stop_times3, temp_trips, stopInfo, targetTime, time, year, month, currentDay, now);
-    temp_trips = await getPlannedDepartures(stop_times4, temp_trips, stopInfo, targetTime, time, year, month, currentDay, now);
-    temp_trips = await getPlannedDepartures(stop_times5, temp_trips, stopInfo, targetTime, time, year, month, currentDay, now);
-    temp_trips = await getPlannedDepartures(stop_times6, temp_trips, stopInfo, targetTime, time, year, month, currentDay, now);
-    temp_trips = await getPlannedDepartures(stop_times7, temp_trips, stopInfo, targetTime, time, year, month, currentDay, now);
-    temp_trips = await getPlannedDepartures(stop_times8, temp_trips, stopInfo, targetTime, time, year, month, currentDay, now);
-    temp_trips = await getPlannedDepartures(stop_times9, temp_trips, stopInfo, targetTime, time, year, month, currentDay, now);
-    temp_trips = await getPlannedDepartures(stop_times10, temp_trips, stopInfo, targetTime, time, year, month, currentDay, now);
-
+    temp_trips = await getPlannedDepartures(stop_times, temp_trips, stopInfo, targetTime, time, year, month, currentDay, now);
 
     console.log(`${Date(d)}: -I- refining found trips`);
     for (let index = 0; index < temp_trips.length; index++) {
