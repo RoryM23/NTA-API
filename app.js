@@ -149,25 +149,46 @@ async function useStopData(Data, stopInfo, plannedTimes) {
                     if (trip.stop_time_update[index].stop_id == stopInfo.stop_id && trip.stop_time_update[index].schedule_relationship != `SKIPPED`) {
                         console.log(`${Date(d)}: -I- got gtfs data for route ${plannedTimes[`${trip.trip.trip_id}`].route_name} at stop stop ${stopInfo.stop_name}`);
                         if (trip.stop_time_update[index].departure != null || trip.stop_time_update[index].departure != undefined) {
-                            let newTime = parseInt(plannedTimes[`${trip.trip.trip_id}`].departure_time.substr(3, 2)) + parseInt((trip.stop_time_update[index].departure.delay));
-                            plannedTimes[`${trip.trip.trip_id}`].departure_time = `${plannedTimes[`${trip.trip.trip_id}`].departure_time.substr(0, 2)}:${newTime}:00`;
+                            console.log(`${Date(d)}: -I- calculating delay to planned time`);
+                            plannedTimes = await addDelay(plannedTimes, trip, index);
                         }
                     }
                 }
             }
         }
     }
+    plannedTimes = await getMinsToDeparture(plannedTimes);
     for (let index = 0; index < plannedTimes.trips.length; index++) {
         let tripId = plannedTimes.trips[index];
         let trip = plannedTimes[`${tripId}`];
         if (num_trips < 3 && plannedTimes[`${tripId}`].real_time == true) {
-            temp_trips.push(trip);
-            num_trips += 1;
-            console.log(`${Date(d)}: -I- add arrival ${num_trips}/3 to list`);
+            if (temp_trips.length > 0) {
+                if (trip.mins_to_departure < temp_trips[num_trips - 1].mins_to_departure && temp_trips.length < 3) {
+                    temp_trips[num_trips - 1] = trip;
+                } else {
+                    temp_trips.push(trip);
+                    num_trips += 1;
+                    console.log(`${Date(d)}: -I- add arrival ${num_trips}/3 to list`);
+                }
+            } else {
+                temp_trips.push(trip);
+                num_trips += 1;
+                console.log(`${Date(d)}: -I- add arrival ${num_trips}/3 to list`);
+            }
         }
     }
 
-    if (temp_trips.length < 3) {
+    if (temp_trips.length < 3 && temp_trips.length > 0) {
+        for (let index = 0; index < plannedTimes.trips.length; index++) {
+            let tripId = plannedTimes.trips[index];
+            let trip = plannedTimes[`${tripId}`];
+            if (temp_trips.length < 3 && trip.mins_to_departure > temp_trips[num_trips - 1].mins_to_departure && plannedTimes[`${tripId}`].real_time == false) {
+                temp_trips.push(trip);
+                num_trips += 1;
+                console.log(`${Date(d)}: -I- add arrival ${num_trips}/3 to list`);
+            }
+        }
+    } else {
         for (let index = 0; index < plannedTimes.trips.length; index++) {
             let tripId = plannedTimes.trips[index];
             let trip = plannedTimes[`${tripId}`];
@@ -226,15 +247,19 @@ async function findCurrentTrips(stopInfo) {
             "stop_id": `${stop.stop_id}`,
             "route_id": `tbd`,
             "route_name": `tbd`,
+            "operating_day": `tbd`,
             "departure_time": `${stop.departure_time}`,
             "mins_to_departure": `tbd`,
             "stop_headsign": `${stop.stop_headsign}`,
             "real_time": false,
         };
     }
+
+    finalPlannedData = await setOperatingDay(finalPlannedData, stopInfo, targetTime, time, year, month, currentDay, now);
     finalPlannedData = await getStopHeadsign(finalPlannedData);
     finalPlannedData = await getStopRoute(finalPlannedData);
     finalPlannedData = await sortTripsByDeparture(finalPlannedData, year, month, currentDay);
+    finalPlannedData = await getMinsToDeparture(finalPlannedData);
     console.log(`${Date(d)}: -I- final trip list complied: ` + finalPlannedData.trips);
     return finalPlannedData;
 }
@@ -367,8 +392,13 @@ async function getPlannedDepartures(stop_times, temp_trips, stopInfo, targetTime
     for (let index = 0; index < stop_times.length; index++) {
         let stop = stop_times[index];
         if (stop.stop_id == stopInfo.stop_id && stop.pickup_type == 0) {
-            time = `${year}-${month}-${currentDay}T${stop.departure_time.substr(0, 5)}`;
-            time = new Date(time);
+            if (parseInt(stop.departure_time.substr(0, 2)) >= 24) {
+                time = `${year}-${month}-${currentDay + 1}T${parseInt(stop.departure_time.substr(0, 2)) - 24}${stop.departure_time.substr(2, 5)}`;
+                time = new Date(time);
+            } else {
+                time = `${year}-${month}-${currentDay}T${stop.departure_time.substr(0, 5)}`;
+                time = new Date(time);
+            }
             if (time < targetTime && time >= now) {
                 tempTrips.push(stop);
                 console.log(`${Date(d)}: -I- found stop departure with next 2 hours, on trip ${stop.trip_id}`);
@@ -376,4 +406,63 @@ async function getPlannedDepartures(stop_times, temp_trips, stopInfo, targetTime
         }
     }
     return tempTrips;
+}
+
+async function setOperatingDay(finalPlannedData, stopInfo, targetTime, time, year, month, currentDay, now) {
+    let d = Date.now();
+    console.log(`${Date(d)}: -I- setting operating days and correcting time after midnight`);
+    for (let index = 0; index < finalPlannedData.trips.length; index++) {
+        if (parseInt(finalPlannedData[`${finalPlannedData.trips[index]}`].departure_time.substr(0, 2)) < 24) {
+            finalPlannedData[`${finalPlannedData.trips[index]}`].operating_day = `${year}-${month}-${currentDay}`;
+            finalPlannedData[`${finalPlannedData.trips[index]}`].departure_time = `${finalPlannedData[`${finalPlannedData.trips[index]}`].departure_time.substr(0, 5)}`;
+        } else {
+            finalPlannedData[`${finalPlannedData.trips[index]}`].operating_day = `${year}-${month}-${currentDay + 1}`;
+            if (parseInt(finalPlannedData[`${finalPlannedData.trips[index]}`].departure_time.substr(0, 2)) >= 24) {
+                finalPlannedData[`${finalPlannedData.trips[index]}`].departure_time = `${parseInt(finalPlannedData[`${finalPlannedData.trips[index]}`].departure_time.substr(0, 2)) - 24}${finalPlannedData[`${finalPlannedData.trips[index]}`].departure_time.substr(2, 3)}`;
+            }
+        }
+    }
+    console.log(`${Date(d)}: -I- Finished setting operating day`);
+    return finalPlannedData;
+}
+
+async function getMinsToDeparture(finalPlannedData) {
+    let d = Date.now();
+    let time;
+    const now = new Date(Date.now());
+    console.log(`${Date(d)}: -I- setting mins until departure`);
+    for (let index = 0; index < finalPlannedData.trips.length; index++) {
+        time = `${finalPlannedData[`${finalPlannedData.trips[index]}`].operating_day}T${finalPlannedData[`${finalPlannedData.trips[index]}`].departure_time}`;
+        time = new Date(time);
+        let mins = Math.floor((time - now) / 60000);
+        if (mins == 0 || mins == null) {
+            mins = "now";
+        }
+        finalPlannedData[`${finalPlannedData.trips[index]}`].mins_to_departure = mins;
+    }
+    console.log(`${Date(d)}: -I- Finished setting mins until departure`);
+    return finalPlannedData;
+}
+
+async function addDelay(plannedTimes, trip, index) {
+    if (parseInt((trip.stop_time_update[index].departure.delay)) > 0) {
+        let newTime = parseInt(plannedTimes[`${trip.trip.trip_id}`].departure_time.substr(3, 2)) + parseInt((trip.stop_time_update[index].departure.delay));
+        if (newTime > 60) {
+            let newMins = 60 * ((newTime % 60) / 100);
+            if (Math.floor(newMins) < 10) {
+                newMins = `0${Math.floor(newMins)}`;
+            } else {
+                newMins = `${Math.floor(newMins)}`;
+            }
+            plannedTimes[`${trip.trip.trip_id}`].departure_time = `${parseInt(plannedTimes[`${trip.trip.trip_id}`].departure_time.substr(0, 2)) + Math.floor(newTime / 60)}:${newMins}`;
+        } else {
+            if (Math.floor(newTime) < 10) {
+                newTime = `0${Math.floor(newTime)}`;
+            } else {
+                newTime = `${Math.floor(newTime)}`;
+            }
+            plannedTimes[`${trip.trip.trip_id}`].departure_time = `${parseInt(plannedTimes[`${trip.trip.trip_id}`].departure_time.substr(0, 2))}:${Math.floor(newTime)}`;
+        }
+    }
+    return plannedTimes;
 }
