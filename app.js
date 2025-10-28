@@ -145,12 +145,14 @@ async function useStopData(Data, stopInfo, plannedTimes) {
             let trip = trips[index].trip_update;
             if (trip.trip.trip_id == plannedTrip) {
                 plannedTimes[`${trip.trip.trip_id}`].real_time = true;
-                for (let index = 0; index < trip.stop_time_update.length; index++) {
-                    if (trip.stop_time_update[index].stop_id == stopInfo.stop_id && trip.stop_time_update[index].schedule_relationship != `SKIPPED`) {
-                        console.log(`${Date(d)}: -I- got gtfs data for route ${plannedTimes[`${trip.trip.trip_id}`].route_name} at stop stop ${stopInfo.stop_name}`);
-                        if (trip.stop_time_update[index].departure != null || trip.stop_time_update[index].departure != undefined) {
-                            console.log(`${Date(d)}: -I- calculating delay to planned time`);
-                            plannedTimes = await addDelay(plannedTimes, trip, index);
+                if (trip.stop_time_update != undefined || trip.stop_time_update != null) {
+                    for (let index = 0; index < trip.stop_time_update.length; index++) {
+                        if (trip.stop_time_update[index].stop_id == stopInfo.stop_id && trip.stop_time_update[index].schedule_relationship != `SKIPPED`) {
+                            console.log(`${Date(d)}: -I- got gtfs data for route ${plannedTimes[`${trip.trip.trip_id}`].route_name} at stop ${stopInfo.stop_name}`);
+                            if (trip.stop_time_update[index].departure != null || trip.stop_time_update[index].departure != undefined) {
+                                console.log(`${Date(d)}: -I- calculating delay to planned time`);
+                                plannedTimes = await addDelay(plannedTimes, trip, index);
+                            }
                         }
                     }
                 }
@@ -158,10 +160,11 @@ async function useStopData(Data, stopInfo, plannedTimes) {
         }
     }
     plannedTimes = await getMinsToDeparture(plannedTimes);
+    plannedTimes = await sortByMins(plannedTimes);
     for (let index = 0; index < plannedTimes.trips.length; index++) {
         let tripId = plannedTimes.trips[index];
         let trip = plannedTimes[`${tripId}`];
-        if (num_trips < 3 && plannedTimes[`${tripId}`].real_time == true) {
+        if (num_trips < 3 && plannedTimes[`${tripId}`].real_time == true && (plannedTimes[`${tripId}`].mins_to_departure > 0 || plannedTimes[`${tripId}`].mins_to_departure == `now`)) {
             if (temp_trips.length > 0) {
                 if (trip.mins_to_departure < temp_trips[num_trips - 1].mins_to_departure && temp_trips.length < 3) {
                     temp_trips[num_trips - 1] = trip;
@@ -177,12 +180,11 @@ async function useStopData(Data, stopInfo, plannedTimes) {
             }
         }
     }
-
     if (temp_trips.length < 3 && temp_trips.length > 0) {
         for (let index = 0; index < plannedTimes.trips.length; index++) {
             let tripId = plannedTimes.trips[index];
             let trip = plannedTimes[`${tripId}`];
-            if (temp_trips.length < 3 && trip.mins_to_departure > temp_trips[num_trips - 1].mins_to_departure && plannedTimes[`${tripId}`].real_time == false) {
+            if (temp_trips.length < 3 && trip.mins_to_departure > temp_trips[num_trips - 1].mins_to_departure && plannedTimes[`${tripId}`].real_time == false && (plannedTimes[`${tripId}`].mins_to_departure > 0 || plannedTimes[`${tripId}`].mins_to_departure == `now`)) {
                 temp_trips.push(trip);
                 num_trips += 1;
                 console.log(`${Date(d)}: -I- add arrival ${num_trips}/3 to list`);
@@ -192,7 +194,7 @@ async function useStopData(Data, stopInfo, plannedTimes) {
         for (let index = 0; index < plannedTimes.trips.length; index++) {
             let tripId = plannedTimes.trips[index];
             let trip = plannedTimes[`${tripId}`];
-            if (temp_trips.length < 3) {
+            if (temp_trips.length < 3 && (plannedTimes[`${tripId}`].mins_to_departure > 0 || plannedTimes[`${tripId}`].mins_to_departure == `now`)) {
                 temp_trips.push(trip);
                 num_trips += 1;
                 console.log(`${Date(d)}: -I- add arrival ${num_trips}/3 to list`);
@@ -207,6 +209,8 @@ async function findCurrentTrips(stopInfo) {
     let d = Date.now();
 
     const now = new Date(Date.now());
+    let earlyTime = new Date(Date.now());
+    earlyTime.setHours(now.getHours() - parseInt(1));
     let targetTime = new Date();
     targetTime.setHours(now.getHours() + parseInt(2));
     let day;
@@ -454,7 +458,13 @@ async function addDelay(plannedTimes, trip, index) {
             } else {
                 newMins = `${Math.floor(newMins)}`;
             }
-            plannedTimes[`${trip.trip.trip_id}`].departure_time = `${parseInt(plannedTimes[`${trip.trip.trip_id}`].departure_time.substr(0, 2)) + Math.floor(newTime / 60)}:${newMins}`;
+            let newHours = parseInt(plannedTimes[`${trip.trip.trip_id}`].departure_time.substr(0, 2)) + Math.floor(newTime / 60);
+            if (newHours >= 24) {
+                plannedTimes[`${trip.trip.trip_id}`].departure_time = `0${newHours - 24}:${newMins}`;
+                plannedTimes[`${trip.trip.trip_id}`].operating_day = `${plannedTimes[`${trip.trip.trip_id}`].operating_day.substr(0, 9)}${parseInt(plannedTimes[`${trip.trip.trip_id}`].operating_day.substr(8, 1)) + 1}`;
+            } else {
+                plannedTimes[`${trip.trip.trip_id}`].departure_time = `${newHours}:${newMins}`;
+            }
         } else {
             if (Math.floor(newTime) < 10) {
                 newTime = `0${Math.floor(newTime)}`;
@@ -465,4 +475,99 @@ async function addDelay(plannedTimes, trip, index) {
         }
     }
     return plannedTimes;
+}
+
+async function sortByMins(finalPlannedData) {
+    let d = Date.now();
+    let previousMins;
+    let currentMins;
+    let highestMinsTrip = await getHighestMins(finalPlannedData);
+    console.log(`${Date(d)}: -I- Latest trip by mins with real time: ` + highestMinsTrip);
+    let lowestMinsTrip = await getLowestMins(finalPlannedData);
+    console.log(`${Date(d)}: -I- Soonest trip by mins with real time: ` + lowestMinsTrip);
+
+    let latestSorted = false;
+    let less = false;
+    let soonestSorted = false;
+    let bothSorted = false;
+    let loopNum = 0;
+    console.log(`${Date(d)}: -I- Starting trip sorting`);
+    while (bothSorted == false) {
+        for (let index = 0; index < finalPlannedData.trips.length; index++) {
+            if (finalPlannedData[`${finalPlannedData.trips[index]}`].mins_to_departure != undefined) {
+                currentMins = finalPlannedData[`${finalPlannedData.trips[index]}`].mins_to_departure;
+                if (currentMins < previousMins) {
+                    less = true;
+                } else if (currentMins == `now`) {
+                    less = true;
+                }
+                if (less && index != 0) {
+                    finalPlannedData.trips = await shift(finalPlannedData.trips, index, index - 1);
+                }
+                previousMins = currentMins;
+            }
+        }
+        for (let index = 0; index < finalPlannedData.trips.length / 6; index++) {
+            if (lowestMinsTrip == finalPlannedData.trips[index] && soonestSorted == false) {
+                soonestSorted = true;
+                console.log(`${Date(d)}: -I- Sorted soonest trip with real time at index: ${index}`);
+            }
+        }
+        for (let index = finalPlannedData.trips.length; index > (finalPlannedData.trips.length / 6) * 5; index--) {
+            if (highestMinsTrip == finalPlannedData.trips[index] && latestSorted == false) {
+                latestSorted = true;
+                console.log(`${Date(d)}: -I- Sorted latest trip with real time at index: ${index}`);
+            }
+        }
+        if (soonestSorted == true && latestSorted == true && loopNum >= (finalPlannedData.trips.length * 2)) {
+            bothSorted = true;
+            console.log(`${Date(d)}: -I- Sorted soonest and latest trips with real time`);
+        }
+        loopNum += 1;
+    }
+    console.log(`${Date(d)}: -I- Trips with real time sorted after ${loopNum} loops. soonestSorted: ${soonestSorted}, latestSorted: ${latestSorted}, bothSorted: ${bothSorted}`);
+    return finalPlannedData;
+}
+
+async function getLowestMins(finalPlannedData) {
+    let plannedTimes = finalPlannedData;
+    let val;
+    let previousMins;
+    let currentMins;
+    for (let index = 0; index < plannedTimes.trips.length; index++) {
+        if (plannedTimes[`${plannedTimes.trips[index]}`].mins_to_departure != undefined) {
+
+            currentMins = plannedTimes[`${plannedTimes.trips[index]}`].mins_to_departure;
+            if (index == 0) {
+                val = plannedTimes.trips[index];
+                previousMins = currentMins;
+            }
+            if (currentMins < previousMins) {
+                val = plannedTimes.trips[index];
+                previousMins = currentMins;
+            }
+        }
+    }
+    return val;
+}
+
+async function getHighestMins(finalPlannedData) {
+    let plannedTimes = finalPlannedData;
+    let val;
+    let previousMins;
+    let currentMins;
+    for (let index = 0; index < plannedTimes.trips.length; index++) {
+        if (plannedTimes[`${plannedTimes.trips[index]}`].mins_to_departure != undefined) {
+            currentMins = plannedTimes[`${plannedTimes.trips[index]}`].mins_to_departure;
+            if (index == 0) {
+                val = plannedTimes.trips[index];
+                previousMins = currentMins;
+            }
+            if (currentMins > previousMins) {
+                val = plannedTimes.trips[index];
+                previousMins = currentMins;
+            }
+        }
+    }
+    return val;
 }
