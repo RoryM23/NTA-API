@@ -166,6 +166,7 @@ async function useStopData(Data, stopInfo, plannedTimes) {
 
     plannedTimes = await getMinsToDeparture(plannedTimes);
     plannedTimes = await sortTripsByDeparture(plannedTimes);
+    plannedTimes = await setMinsString(plannedTimes);
     for (let index = 0; index < plannedTimes.trips.length; index++) {
         let trip = plannedTimes.trips[index];
         if (num_trips < 3 && plannedTimes.trips[index].real_time == true && (plannedTimes.trips[index].mins_to_departure >= 0)) {
@@ -389,4 +390,17 @@ async function addDelay(plannedTimes, trip, index, i, j) {
         }
     }
     return plannedTimes;
+}
+
+async function setMinsString(plannedTimes) {
+    let d = Date.now();
+    console.log(`${Date(d)}: -I- setting mins as string`);
+    for (let index = 0; index < plannedTimes.trips.length; index++) {
+        if(finalPlannedData.trips[index].mins_to_departure == 0){
+            finalPlannedData.trips[index].mins_to_departure = "now";
+        }else{
+            finalPlannedData.trips[index].mins_to_departure = `${finalPlannedData.trips[index].mins_to_departure} min`;
+        }
+    }
+    return finalPlannedData;
 }
