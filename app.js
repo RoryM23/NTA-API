@@ -166,7 +166,6 @@ async function useStopData(Data, stopInfo, plannedTimes) {
 
     plannedTimes = await getMinsToDeparture(plannedTimes);
     plannedTimes = await sortTripsByDeparture(plannedTimes);
-    plannedTimes = await setMinsString(plannedTimes);
     for (let index = 0; index < plannedTimes.trips.length; index++) {
         let trip = plannedTimes.trips[index];
         if (num_trips < 3 && plannedTimes.trips[index].real_time == true && (plannedTimes.trips[index].mins_to_departure >= 0)) {
@@ -205,6 +204,7 @@ async function useStopData(Data, stopInfo, plannedTimes) {
         }
     }
 
+    temp_trips = await setMinsString(temp_trips);
     return temp_trips;
 }
 
@@ -395,12 +395,12 @@ async function addDelay(plannedTimes, trip, index, i, j) {
 async function setMinsString(plannedTimes) {
     let d = Date.now();
     console.log(`${Date(d)}: -I- setting mins as string`);
-    for (let index = 0; index < plannedTimes.trips.length; index++) {
-        if(finalPlannedData.trips[index].mins_to_departure == 0){
-            finalPlannedData.trips[index].mins_to_departure = "now";
+    for (let index = 0; index < plannedTimes.length; index++) {
+        if(plannedTimes[index].mins_to_departure == 0){
+            plannedTimes[index].mins_to_departure = "now";
         }else{
-            finalPlannedData.trips[index].mins_to_departure = `${finalPlannedData.trips[index].mins_to_departure} min`;
+            plannedTimes[index].mins_to_departure = `${plannedTimes[index].mins_to_departure} min`;
         }
     }
-    return finalPlannedData;
+    return plannedTimes;
 }
