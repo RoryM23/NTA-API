@@ -165,7 +165,7 @@ async function useStopData(Data, stopInfo, plannedTimes) {
     }
 
     plannedTimes = await getMinsToDeparture(plannedTimes);
-    //plannedTimes = await sortTripsByDeparture(plannedTimes);
+    plannedTimes = await sortTripsByDeparture(plannedTimes);
     for (let index = 0; index < plannedTimes.trips.length; index++) {
         let trip = plannedTimes.trips[index];
         if (num_trips < 3 && plannedTimes.trips[index].real_time == true && (plannedTimes.trips[index].mins_to_departure >= 0)) {
@@ -263,7 +263,7 @@ async function findCurrentTrips(stopInfo) {
     finalPlannedData = await getStopRoute(finalPlannedData);
     finalPlannedData = await getMinsToDeparture(finalPlannedData);
     finalPlannedData = await sortTripsByDeparture(finalPlannedData);
-    console.log(`${Date(d)}: -I- final trip list complied: ` + finalPlannedData.trips);
+    console.log(`${Date(d)}: -I- final trip list complied`);
     return finalPlannedData;
 }
 
@@ -279,10 +279,10 @@ async function getStopHeadsign(finalPlannedData) {
     console.log(`${Date(d)}: -I- Setting Destinations for trips`);
     for (let index = 0; index < finalPlannedData.trips.length; index++) {
         let tripId = finalPlannedData.trips[index].trip_id;
-        for (let index = 0; index < planned_trips.length; index++) {
-            if (tripId == planned_trips[index].trip_id) {
-                finalPlannedData.trips[index].stop_headsign = planned_trips[index].trip_headsign;
-                finalPlannedData.trips[index].route_id = planned_trips[index].route_id;
+        for (let i = 0; i < planned_trips.length; i++) {
+            if (tripId == planned_trips[i].trip_id) {
+                finalPlannedData.trips[index].stop_headsign = planned_trips[i].trip_headsign;
+                finalPlannedData.trips[index].route_id = planned_trips[i].route_id;
             }
         }
     }
@@ -293,11 +293,10 @@ async function getStopRoute(finalPlannedData) {
     let d = Date.now();
     console.log(`${Date(d)}: -I- Setting route names for trips`);
     for (let index = 0; index < finalPlannedData.trips.length; index++) {
-        let tripId = finalPlannedData.trips[index].trip_id;
         let stop = finalPlannedData.trips[index];
-        for (let index = 0; index < routes.length; index++) {
-            if (stop.route_id == routes[index].route_id) {
-                finalPlannedData.trips[index].route_name = routes[index].route_short_name;
+        for (let i = 0; i < routes.length; i++) {
+            if (stop.route_id == routes[i].route_id) {
+                finalPlannedData.trips[index].route_name = routes[i].route_short_name;
             }
         }
     }
