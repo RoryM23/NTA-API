@@ -175,12 +175,12 @@ async function useStopData(Data, stopInfo, plannedTimes) {
                 } else {
                     temp_trips.push(trip);
                     num_trips += 1;
-                    console.log(`${Date(d)}: -I- add arrival ${num_trips}/3 to list`);
+                    console.log(`${Date(d)}: -I- add real time arrival ${num_trips}/3 to list`);
                 }
             } else {
                 temp_trips.push(trip);
                 num_trips += 1;
-                console.log(`${Date(d)}: -I- add arrival ${num_trips}/3 to list`);
+                console.log(`${Date(d)}: -I- add real time arrival ${num_trips}/3 to list`);
             }
         }
     }
@@ -190,7 +190,7 @@ async function useStopData(Data, stopInfo, plannedTimes) {
             if (temp_trips.length < 3 && trip.mins_to_departure > (temp_trips[num_trips - 1].mins_to_departure) && plannedTimes.trips[index].real_time == false && (plannedTimes.trips[index].mins_to_departure >= 0)) {
                 temp_trips.push(trip);
                 num_trips += 1;
-                console.log(`${Date(d)}: -I- add arrival ${num_trips}/3 to list`);
+                console.log(`${Date(d)}: -I- add planned time arrival ${num_trips}/3 to list`);
             }
         }
     } else {
@@ -199,7 +199,7 @@ async function useStopData(Data, stopInfo, plannedTimes) {
             if (temp_trips.length < 3 && plannedTimes.trips[index].real_time == false && (plannedTimes.trips[index].mins_to_departure >= 0)) {
                 temp_trips.push(trip);
                 num_trips += 1;
-                console.log(`${Date(d)}: -I- add arrival ${num_trips}/3 to list`);
+                console.log(`${Date(d)}: -I- add planned time arrival ${num_trips}/3 to list`);
             }
         }
     }
