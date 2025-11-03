@@ -124,6 +124,22 @@ async function getStopData(res, stop) {
             // write logic to check last update
             lastUpdate = trips;
             console.log(`${Date(d)}: -I- sent trip data`);
+            let now = new Date(Date.now());
+            let hours = now.getHours();
+            if (hours < 10) {
+                hours = `0${hours}`;
+            } else {
+                hours = `${hours}`;
+            }
+            let mins = now.getMinutes();
+            if (mins < 10) {
+                mins = `0${mins}`;
+            } else {
+                mins = `${mins}`;
+            }
+            let time = `${hours}:${mins}`;
+            trips.push(time);
+            console.log(trips);
             return res.status(200).json(trips);
         }
     } catch (error) {
@@ -396,9 +412,9 @@ async function setMinsString(plannedTimes) {
     let d = Date.now();
     console.log(`${Date(d)}: -I- setting mins as string`);
     for (let index = 0; index < plannedTimes.length; index++) {
-        if(plannedTimes[index].mins_to_departure == 0){
+        if (plannedTimes[index].mins_to_departure == 0) {
             plannedTimes[index].mins_to_departure = "now";
-        }else{
+        } else {
             plannedTimes[index].mins_to_departure = `${plannedTimes[index].mins_to_departure} min`;
         }
     }
