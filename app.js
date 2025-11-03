@@ -139,7 +139,6 @@ async function getStopData(res, stop) {
             }
             let time = `${hours}:${mins}`;
             trips.push(time);
-            console.log(trips);
             return res.status(200).json(trips);
         }
     } catch (error) {
