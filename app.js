@@ -2,10 +2,10 @@ const express = require('express');
 const app = express();
 const { api_key } = require("./config/config.json");
 let csvToJson = require('convert-csv-to-json');
-let stop_times = csvToJson.fieldDelimiter(',').getJsonFromCsv("./config/GTFS/stop_times.csv");
-let routes = csvToJson.fieldDelimiter(',').getJsonFromCsv("./config/GTFS/routes.csv");
-let stops = csvToJson.fieldDelimiter(',').getJsonFromCsv("./config/GTFS/stops.csv");
-let planned_trips = csvToJson.fieldDelimiter(',').getJsonFromCsv("./config/GTFS/trips.csv");
+let stop_times = csvToJson.fieldDelimiter(',').getJsonFromCsv("./config/GTFS/stop_times.txt");
+let routes = csvToJson.fieldDelimiter(',').getJsonFromCsv("./config/GTFS/routes.txt");
+let stops = csvToJson.fieldDelimiter(',').getJsonFromCsv("./config/GTFS/stops.txt");
+let planned_trips = csvToJson.fieldDelimiter(',').getJsonFromCsv("./config/GTFS/trips.txt");
 
 // Middleware to handle JSON requests
 app.use(express.json());
