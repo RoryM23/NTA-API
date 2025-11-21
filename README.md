@@ -1,0 +1,382 @@
+# NTA API - GTFS Transit Data Service
+
+A Node.js Express API that serves real-time transit information from Transport for Ireland's GTFS (General Transit Feed Specification) data feed. The service automatically updates GTFS data daily to ensure current schedule information is always available.
+
+## Features
+
+- **RESTful API** for querying transit routes, stops, and schedules
+- **Automatic Daily Updates** of GTFS data from Transport for Ireland
+- **Robust Error Handling** with automatic retry logic and rollback capabilities
+- **Zero-Downtime Updates** - API remains available during data updates
+- **Comprehensive Logging** for monitoring and troubleshooting
+
+## Prerequisites
+
+- Node.js (v14 or higher recommended)
+- npm (comes with Node.js)
+
+## Installation
+
+1. Clone the repository:
+```bash
+git clone <repository-url>
+cd nta-api
+```
+
+2. Install dependencies:
+```bash
+npm install
+```
+
+3. Ensure the GTFS data directory exists with initial data files:
+```
+config/GTFS/
+├── routes.txt
+├── stops.txt
+├── stop_times.txt
+└── trips.txt
+```
+
+## Configuration
+
+The application is configured via `config/config.json`. Here's the complete configuration structure:
+
+```json
+{
+  "api_key": "your_api_key_here",
+  "gtfs_update": {
+    "enabled": true,
+    "url": "https://www.transportforireland.ie/transitData/Data/GTFS_Realtime.zip",
+    "schedule_interval_hours": 24,
+    "retry_attempts": 3,
+    "retry_delay_seconds": 300,
+    "gtfs_directory": "./config/GTFS",
+    "temp_directory": "./temp",
+    "backup_directory": "./temp/backup"
+  }
+}
+```
+
+### Configuration Options
+
+#### GTFS Update Settings
+
+- **`enabled`** (boolean, default: `true`)
+  - Enable or disable automatic GTFS updates
+  - Set to `false` to disable the update scheduler
+
+- **`url`** (string, default: Transport for Ireland URL)
+  - The URL to download the GTFS zip file from
+  - Must point to a valid zip archive containing GTFS txt files
+
+- **`schedule_interval_hours`** (number, default: `24`)
+  - How often to check for and download GTFS updates (in hours)
+  - Minimum recommended: 1 hour
+  - Default: 24 hours (daily updates)
+
+- **`retry_attempts`** (number, default: `3`)
+  - Maximum number of retry attempts for failed downloads
+  - After exhausting retries, the system logs an error and keeps existing data
+
+- **`retry_delay_seconds`** (number, default: `300`)
+  - Initial delay between retry attempts (in seconds)
+  - Uses exponential backoff: delay doubles with each retry
+  - Default: 300 seconds (5 minutes)
+
+- **`gtfs_directory`** (string, default: `"./config/GTFS"`)
+  - Directory where GTFS txt files are stored
+  - Must contain: routes.txt, stops.txt, stop_times.txt, trips.txt
+
+- **`temp_directory`** (string, default: `"./temp"`)
+  - Directory for temporary files during updates
+  - Automatically created if it doesn't exist
+
+- **`backup_directory`** (string, default: `"./temp/backup"`)
+  - Directory for backup files during updates
+  - Used for rollback if update fails
+
+### Default Values
+
+If any configuration value is missing or invalid, the system will use sensible defaults and log a warning. This ensures the application continues to function even with incomplete configuration.
+
+## Running the Application
+
+### Start the Server
+
+```bash
+node app.js
+```
+
+The server will start on port 8080 (or the port specified in your environment).
+
+### Using the Convenience Scripts
+
+For Unix/Linux/Mac:
+```bash
+./run.sh
+```
+
+For Windows:
+```bash
+run.bat
+```
+
+## API Endpoints
+
+### Get Trips for a Route
+
+```
+GET /trips/:route
+```
+
+Returns all trips for the specified route code.
+
+**Example:**
+```bash
+curl http://localhost:8080/trips/1
+```
+
+### Get Stop Information
+
+```
+GET /stops/:code
+```
+
+Returns information about a specific stop by its stop code.
+
+**Example:**
+```bash
+curl http://localhost:8080/stops/8220DB000123
+```
+
+## GTFS Auto-Update Mechanism
+
+### How It Works
+
+1. **Scheduled Download**: Every 24 hours (configurable), the system downloads the latest GTFS data
+2. **Extraction**: The zip file is extracted to a temporary directory
+3. **Validation**: All required files are checked for presence and valid CSV structure
+4. **Backup**: Current GTFS files are backed up before replacement
+5. **Atomic Replacement**: All four GTFS files are replaced atomically (all or nothing)
+6. **Data Reload**: New data is parsed and loaded into memory
+7. **Cleanup**: Temporary files and backups are removed
+8. **Logging**: Each step is logged with timestamps and status
+
+### Manual Update Trigger
+
+You can manually trigger a GTFS update for testing or immediate refresh:
+
+```javascript
+const gtfsUpdater = require('./gtfsUpdater');
+gtfsUpdater.triggerUpdate();
+```
+
+### Update Safety Features
+
+- **Validation Before Replacement**: Files are validated before any changes are made
+- **Automatic Rollback**: If any step fails, the system rolls back to the previous state
+- **Zero Downtime**: API continues serving requests during updates
+- **Data Integrity**: Atomic file operations prevent partial updates
+- **Error Recovery**: Failed updates preserve existing data and log detailed errors
+
+## Logging
+
+All application logs are written to `logs/logs.txt` in the following format:
+
+```
+${Date}: -I- Information message
+${Date}: -W- Warning message
+${Date}: -E- Error message
+```
+
+### Update Process Logs
+
+The update process logs include:
+- Update start time and schedule frequency
+- Each major step (download, extract, validate, backup, replace, reload)
+- Success/failure status for each step
+- Error details including type, message, and stack trace
+- Completion summary with file sizes and record counts
+
+**Example log output:**
+```
+Fri Nov 21 2025 10:00:00: -I- GTFS update started (scheduled every 24 hours)
+Fri Nov 21 2025 10:00:05: -I- Download completed: 2.5 MB
+Fri Nov 21 2025 10:00:06: -I- Extraction completed: 4 files extracted
+Fri Nov 21 2025 10:00:07: -I- Validation passed: all required files present
+Fri Nov 21 2025 10:00:08: -I- Backup created successfully
+Fri Nov 21 2025 10:00:09: -I- Files replaced successfully
+Fri Nov 21 2025 10:00:10: -I- Data reloaded: 150 routes, 3500 stops, 45000 stop_times, 2000 trips
+Fri Nov 21 2025 10:00:11: -I- Cleanup completed
+Fri Nov 21 2025 10:00:11: -I- GTFS update completed successfully
+```
+
+## Testing
+
+### Run All Tests
+
+```bash
+npm test
+```
+
+### Run Property-Based Tests Only
+
+```bash
+npm run test:property
+```
+
+### Test Structure
+
+- **Unit Tests** (`tests/unit/`): Test individual components in isolation
+- **Property Tests** (`tests/property/`): Verify correctness properties across many inputs
+- **Integration Tests** (`tests/integration/`): Test complete workflows end-to-end
+
+## Troubleshooting
+
+### Update Failures
+
+**Problem**: GTFS updates are failing repeatedly
+
+**Solutions**:
+1. Check network connectivity to Transport for Ireland's server
+2. Verify the URL in config.json is correct and accessible
+3. Check logs/logs.txt for specific error messages
+4. Ensure sufficient disk space in temp directory
+5. Verify write permissions for GTFS and temp directories
+
+**Check logs**:
+```bash
+tail -f logs/logs.txt
+```
+
+### Missing or Corrupt Data
+
+**Problem**: API returns empty or incorrect data
+
+**Solutions**:
+1. Verify GTFS files exist in config/GTFS directory
+2. Check that files are valid CSV format with proper headers
+3. Review logs for parsing errors during data load
+4. Manually trigger an update to refresh data
+5. Restore from backup if available
+
+**Verify files**:
+```bash
+ls -lh config/GTFS/
+head -n 5 config/GTFS/routes.txt
+```
+
+### High Memory Usage
+
+**Problem**: Application consuming excessive memory
+
+**Solutions**:
+1. GTFS data files may be very large - this is normal for large transit systems
+2. Consider increasing Node.js memory limit:
+   ```bash
+   node --max-old-space-size=4096 app.js
+   ```
+3. Monitor memory during updates - temporary spike is normal
+
+### Download Timeouts
+
+**Problem**: Downloads timing out or failing
+
+**Solutions**:
+1. Increase `retry_delay_seconds` in config.json
+2. Increase `retry_attempts` for unreliable networks
+3. Check if firewall is blocking outbound HTTPS connections
+4. Verify Transport for Ireland's server is operational
+5. Try downloading the URL manually to test connectivity
+
+### Permission Errors
+
+**Problem**: Cannot write to directories
+
+**Solutions**:
+1. Ensure the application has write permissions:
+   ```bash
+   chmod -R 755 config/GTFS temp logs
+   ```
+2. Check that directories exist and are writable
+3. On Windows, run as administrator if needed
+
+### Validation Failures
+
+**Problem**: Downloaded files fail validation
+
+**Solutions**:
+1. Check logs for specific validation errors
+2. Verify the source URL provides valid GTFS data
+3. Manually inspect downloaded zip file in temp/downloads
+4. Check if Transport for Ireland changed their data format
+5. Existing data will be preserved - no action needed unless persistent
+
+### API Not Responding During Updates
+
+**Problem**: API becomes unresponsive during updates
+
+**Solutions**:
+1. This should not happen - updates are designed to be non-blocking
+2. Check for errors in logs during update process
+3. Verify sufficient system resources (CPU, memory)
+4. Consider reducing update frequency if system is resource-constrained
+
+## Directory Structure
+
+```
+nta-api/
+├── app.js                  # Main Express application
+├── gtfsData.js            # GTFS data loading and access module
+├── gtfsUpdater.js         # Update orchestration module
+├── downloadManager.js     # Download logic with retry
+├── fileManager.js         # File operations (extract, validate, backup)
+├── configLoader.js        # Configuration loading and validation
+├── package.json           # Dependencies and scripts
+├── config/
+│   ├── config.json        # Application configuration
+│   └── GTFS/              # GTFS data files
+│       ├── routes.txt
+│       ├── stops.txt
+│       ├── stop_times.txt
+│       └── trips.txt
+├── logs/
+│   └── logs.txt           # Application logs
+├── temp/                  # Temporary files (gitignored)
+│   ├── downloads/         # Downloaded zip files
+│   └── backup/            # Backup files during updates
+└── tests/
+    ├── unit/              # Unit tests
+    ├── property/          # Property-based tests
+    └── integration/       # Integration tests
+```
+
+## Development
+
+### Adding New Features
+
+1. Update requirements in `.kiro/specs/gtfs-auto-update/requirements.md`
+2. Update design in `.kiro/specs/gtfs-auto-update/design.md`
+3. Add tasks to `.kiro/specs/gtfs-auto-update/tasks.md`
+4. Implement features with tests
+5. Update this README
+
+### Code Quality
+
+- Write unit tests for new components
+- Write property-based tests for correctness properties
+- Follow existing code style and patterns
+- Add comprehensive error handling
+- Update logs for new operations
+
+## License
+
+[Specify your license here]
+
+## Support
+
+For issues or questions:
+1. Check the troubleshooting section above
+2. Review logs/logs.txt for error details
+3. Consult the design document in `.kiro/specs/gtfs-auto-update/design.md`
+4. [Add your support contact information]
