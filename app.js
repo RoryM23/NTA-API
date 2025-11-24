@@ -438,7 +438,8 @@ async function findCurrentTrips(stopInfo) {
     let d = Date.now();
 
     // Calculate time window (now + 2 hours)
-    const now = new Date(Date.now());
+    let now = new Date(Date.now());
+    now.setHours(now.getHours() - parseInt(1));
     let targetTime = new Date();
     targetTime.setHours(now.getHours() + parseInt(2));
     

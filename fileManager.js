@@ -6,7 +6,7 @@ const path = require('path');
 const REQUIRED_GTFS_FILES = ['routes.txt', 'stops.txt', 'stop_times.txt', 'trips.txt'];
 
 // Security limits for zip bomb protection
-const MAX_EXTRACTED_SIZE = 500 * 1024 * 1024; // 500 MB
+const MAX_EXTRACTED_SIZE = 1000 * 1024 * 1024; // 500 MB
 const MAX_FILE_COUNT = 1000;
 
 /**
