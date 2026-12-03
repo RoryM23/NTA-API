@@ -6,6 +6,7 @@ const gtfsData = require('./gtfsData');
 const gtfsUpdater = require('./gtfsUpdater');
 const configLoader = require('./configLoader');
 const { validateGTFSFiles } = require('./fileManager');
+const { enableFileLogging, flushFileLogging } = require('./logger');
 
 const REALTIME_URL = 'https://api.nationaltransport.ie/gtfsr/v2/gtfsr?format=json';
 let realtimeCache = { expiresAt: 0, data: null };
@@ -97,9 +98,13 @@ function getScheduledTimestamp(stopTime, now, event) {
     )[0] || null;
 }
 
-function getRealtimeArrivals(stop, now, realtimeEntities) {
+function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
     const cutoff = new Date(now.getTime() + 20 * 60 * 1000);
     const arrivalsByRoute = new Map();
+    diagnostics.entities = realtimeEntities.length;
+    diagnostics.matchedStopUpdates = 0;
+    diagnostics.timedStopUpdates = 0;
+    diagnostics.predictionsInWindow = 0;
 
     for (const entity of realtimeEntities) {
         const tripUpdate = entity && entity.trip_update;
@@ -113,14 +118,25 @@ function getRealtimeArrivals(stop, now, realtimeEntities) {
         const staticTrip = gtfsData.findTripById(tripId);
         const routeId = staticTrip ? staticTrip.route_id : descriptor.route_id;
         const route = routeId ? gtfsData.findRouteById(routeId) : null;
-        if (!staticTrip || !route) continue;
+        if (!route) continue;
 
         for (const stopUpdate of tripUpdate.stop_time_update || []) {
             if (['SKIPPED', 'NO_DATA'].includes(stopUpdate.schedule_relationship)) continue;
 
             const stopTime = gtfsData.findStopTimesByTripId(tripId)
                 .find(item => matchesStopTime(item, tripId, stop, stopUpdate));
-            if (!stopTime) continue;
+            const updateMatchesStop = stopUpdate.stop_id !== undefined &&
+                String(stopUpdate.stop_id) === String(stop.stop_id);
+            const matchedStopTime = stopTime || (updateMatchesStop
+                ? {
+                    trip_id: tripId,
+                    stop_id: stop.stop_id,
+                    stop_sequence: stopUpdate.stop_sequence,
+                    stop_headsign: null
+                }
+                : null);
+            if (!matchedStopTime) continue;
+            diagnostics.matchedStopUpdates++;
 
             const departureEvent = stopUpdate.departure;
             const arrivalEvent = stopUpdate.arrival;
@@ -129,13 +145,22 @@ function getRealtimeArrivals(stop, now, realtimeEntities) {
                 ? departureEvent
                 : arrivalEvent;
             if (!event || (event.time == null && event.delay == null)) continue;
+            diagnostics.timedStopUpdates++;
 
-            const departure = getScheduledTimestamp(stopTime, now, event);
+            const departure = getScheduledTimestamp(matchedStopTime, now, event);
             if (!departure || departure < now || departure > cutoff) continue;
+            diagnostics.predictionsInWindow++;
 
             const routeName = route.route_short_name;
             const routeKey = String(routeName || routeId);
-            const arrival = { stopTime, departure, staticTrip, route, realTime: true };
+            const arrival = {
+                stopTime: matchedStopTime,
+                departure,
+                staticTrip,
+                route,
+                routeId,
+                realTime: true
+            };
             const previous = arrivalsByRoute.get(routeKey);
             if (!previous || departure < previous.departure) {
                 arrivalsByRoute.set(routeKey, arrival);
@@ -155,9 +180,10 @@ function formatStopArrival(item) {
     return {
         trip_id: item.stopTime.trip_id,
         stop_id: item.stopTime.stop_id,
-        route_id: item.staticTrip.route_id,
+        route_id: item.routeId,
         route_name: item.route.route_short_name,
-        stop_headsign: item.staticTrip.trip_headsign || item.stopTime.stop_headsign || null,
+        stop_headsign: (item.staticTrip && item.staticTrip.trip_headsign) ||
+            item.stopTime.stop_headsign || item.route.route_long_name || null,
         operating_day: item.departure.toISOString().slice(0, 10),
         departure_time: item.departure.toTimeString().slice(0, 5),
         mins_to_departure: formatMinutes(numericMinutes),
@@ -218,7 +244,15 @@ function createApp() {
 
             const realtime = await fetchRealtimeFeed();
             const now = new Date();
-            const items = getRealtimeArrivals(stop, now, realtime.entity);
+            const diagnostics = {};
+            const items = getRealtimeArrivals(stop, now, realtime.entity, diagnostics);
+            console.log(
+                `Stop ${req.params.code}: realtime entities=${diagnostics.entities}, ` +
+                `matching stop updates=${diagnostics.matchedStopUpdates}, ` +
+                `timed updates=${diagnostics.timedStopUpdates}, ` +
+                `predictions within 20 minutes=${diagnostics.predictionsInWindow}, ` +
+                `distinct routes returned=${items.length}`
+            );
 
             if (items.length === 0) {
                 return res.status(202).json({
@@ -265,6 +299,9 @@ async function loadLocalGTFSIfValid(gtfsDirectory) {
 }
 
 async function startServer(options = {}) {
+    if (options.fileLogging !== false) {
+        enableFileLogging(options.logDirectory);
+    }
     const updateConfig = configLoader.loadGTFSUpdateConfig();
     for (const key of ['gtfs_directory', 'temp_directory', 'backup_directory']) {
         if (!path.isAbsolute(updateConfig[key])) {
@@ -328,8 +365,8 @@ async function startServer(options = {}) {
         shuttingDown = true;
         console.log(`${new Date().toISOString()}: -I- ${signal} received, starting graceful shutdown`);
         gtfsUpdater.stopUpdateScheduler();
-        server.close(() => process.exit(0));
-        setTimeout(() => process.exit(1), 30000).unref();
+        server.close(() => flushFileLogging(() => process.exit(0)));
+        setTimeout(() => flushFileLogging(() => process.exit(1)), 30000).unref();
     };
 
     if (options.handleSignals !== false) {

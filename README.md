@@ -206,7 +206,9 @@ gtfsUpdater.triggerUpdate();
 
 ## Logging
 
-All application logs are written to `logs/logs.txt` in the following format:
+Application startup creates `logs/` if needed and appends logs to
+`logs/logs.txt`, while continuing to write them to stdout/stderr. Ensure the
+process has permission to write to the project directory. The log format is:
 
 ```
 ${Date}: -I- Information message

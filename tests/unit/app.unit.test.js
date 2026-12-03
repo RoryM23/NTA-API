@@ -69,6 +69,34 @@ describe('Express API', () => {
 });
 
 describe('Realtime stop arrivals', () => {
+    test('uses stop-ID-matched absolute predictions when static trip data is unavailable', () => {
+        const now = new Date('2026-07-01T10:00:00.000Z');
+        const tripLookup = jest.spyOn(gtfsData, 'findTripById').mockReturnValue(null);
+        const routeLookup = jest.spyOn(gtfsData, 'findRouteById')
+            .mockReturnValue({ route_short_name: '52', route_long_name: 'Town' });
+        const stopTimeLookup = jest.spyOn(gtfsData, 'findStopTimesByTripId').mockReturnValue([]);
+
+        try {
+            const arrivals = getRealtimeArrivals({ stop_id: 'STOP1' }, now, [{
+                trip_update: {
+                    trip: { trip_id: 'T1', route_id: 'R52' },
+                    stop_time_update: [{
+                        stop_id: 'STOP1',
+                        departure: { time: Math.floor((now.getTime() + 120000) / 1000) }
+                    }]
+                }
+            }]);
+            expect(arrivals).toHaveLength(1);
+            expect(arrivals[0].route_name).toBe('52');
+            expect(arrivals[0].stop_headsign).toBe('Town');
+            expect(arrivals[0].real_time).toBe(true);
+        } finally {
+            tripLookup.mockRestore();
+            routeLookup.mockRestore();
+            stopTimeLookup.mockRestore();
+        }
+    });
+
     test('returns only fresh realtime arrivals, one per route, within 20 minutes', () => {
         const now = new Date('2026-07-01T10:00:00.000Z');
         const departures = {
@@ -176,7 +204,7 @@ describe('Server startup', () => {
 
         let server;
         try {
-            server = await startServer({ port: 0, handleSignals: false });
+            server = await startServer({ port: 0, handleSignals: false, fileLogging: false });
             expect(performUpdate).not.toHaveBeenCalled();
             expect(startScheduler).toHaveBeenCalled();
             expect(gtfsData.getRoutes()[0].route_short_name).toBe('1');
@@ -252,7 +280,7 @@ describe('Server startup', () => {
         const startScheduler = jest.spyOn(gtfsUpdater, 'startUpdateScheduler').mockImplementation(() => {});
 
         try {
-            await expect(startServer({ port: 0, handleSignals: false }))
+            await expect(startServer({ port: 0, handleSignals: false, fileLogging: false }))
                 .rejects.toThrow(/Startup update error: Download failed/);
             expect(startScheduler).not.toHaveBeenCalled();
         } finally {
