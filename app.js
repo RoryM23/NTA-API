@@ -9,6 +9,7 @@ const { validateGTFSFiles } = require('./fileManager');
 const { enableFileLogging, flushFileLogging } = require('./logger');
 
 const REALTIME_URL = 'https://api.nationaltransport.ie/gtfsr/v2/gtfsr?format=json';
+const ARRIVAL_WINDOW_MS = 2 * 60 * 60 * 1000;
 let realtimeCache = { expiresAt: 0, data: null };
 
 function parseGtfsTime(value, baseDate = new Date()) {
@@ -99,12 +100,14 @@ function getScheduledTimestamp(stopTime, now, event) {
 }
 
 function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
-    const cutoff = new Date(now.getTime() + 20 * 60 * 1000);
+    const windowStart = new Date(now.getTime() - ARRIVAL_WINDOW_MS);
+    const cutoff = new Date(now.getTime() + ARRIVAL_WINDOW_MS);
     const arrivalsByRoute = new Map();
     diagnostics.entities = realtimeEntities.length;
     diagnostics.matchedStopUpdates = 0;
     diagnostics.timedStopUpdates = 0;
     diagnostics.predictionsInWindow = 0;
+    diagnostics.upcomingPredictions = 0;
 
     for (const entity of realtimeEntities) {
         const tripUpdate = entity && entity.trip_update;
@@ -148,8 +151,10 @@ function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
             diagnostics.timedStopUpdates++;
 
             const departure = getScheduledTimestamp(matchedStopTime, now, event);
-            if (!departure || departure < now || departure > cutoff) continue;
+            if (!departure || departure < windowStart || departure > cutoff) continue;
             diagnostics.predictionsInWindow++;
+            if (departure < now) continue;
+            diagnostics.upcomingPredictions++;
 
             const routeName = route.route_short_name;
             const routeKey = String(routeName || routeId);
@@ -250,13 +255,14 @@ function createApp() {
                 `Stop ${req.params.code}: realtime entities=${diagnostics.entities}, ` +
                 `matching stop updates=${diagnostics.matchedStopUpdates}, ` +
                 `timed updates=${diagnostics.timedStopUpdates}, ` +
-                `predictions within 20 minutes=${diagnostics.predictionsInWindow}, ` +
+                `predictions within +/-2 hours=${diagnostics.predictionsInWindow}, ` +
+                `upcoming predictions within 2 hours=${diagnostics.upcomingPredictions}, ` +
                 `distinct routes returned=${items.length}`
             );
 
             if (items.length === 0) {
                 return res.status(202).json({
-                    message: 'No realtime arrivals within 20 minutes',
+                    message: 'No upcoming realtime arrivals within 2 hours',
                     stop_code: req.params.code
                 });
             }

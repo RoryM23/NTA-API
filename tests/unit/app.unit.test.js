@@ -97,14 +97,17 @@ describe('Realtime stop arrivals', () => {
         }
     });
 
-    test('returns only fresh realtime arrivals, one per route, within 20 minutes', () => {
+    test('returns upcoming realtime arrivals within two hours, one per route', () => {
         const now = new Date('2026-07-01T10:00:00.000Z');
         const departures = {
             T52: '10:02:00',
             C1A: '10:03:00',
             C1B: '10:04:00',
             C4: '10:18:00',
-            LATE: '10:21:00',
+            WITHIN_LIMIT: '11:59:00',
+            OUTSIDE_LIMIT: '12:01:00',
+            PAST_WITHIN_LIMIT: '09:00:00',
+            PAST_OUTSIDE_LIMIT: '07:59:00',
             NO_UPDATE: '10:05:00',
             SKIPPED: '10:06:00',
             WRONG_STOP: '10:01:00'
@@ -114,7 +117,10 @@ describe('Realtime stop arrivals', () => {
             C1A: { route_id: 'RC1', trip_headsign: 'Station' },
             C1B: { route_id: 'RC1', trip_headsign: 'Station' },
             C4: { route_id: 'RC4', trip_headsign: 'Maynooth' },
-            LATE: { route_id: 'RLATE', trip_headsign: 'Late' },
+            WITHIN_LIMIT: { route_id: 'RLIMIT', trip_headsign: 'Within limit' },
+            OUTSIDE_LIMIT: { route_id: 'ROUTSIDE', trip_headsign: 'Outside limit' },
+            PAST_WITHIN_LIMIT: { route_id: 'RPAST', trip_headsign: 'Past' },
+            PAST_OUTSIDE_LIMIT: { route_id: 'RPASTOUT', trip_headsign: 'Past outside limit' },
             NO_UPDATE: { route_id: 'RNONE', trip_headsign: 'No update' },
             SKIPPED: { route_id: 'RSKIP', trip_headsign: 'Skipped' },
             WRONG_STOP: { route_id: 'RWRONG', trip_headsign: 'Other stop' }
@@ -123,7 +129,10 @@ describe('Realtime stop arrivals', () => {
             R52: { route_short_name: '52' },
             RC1: { route_short_name: 'C1' },
             RC4: { route_short_name: 'C4' },
-            RLATE: { route_short_name: 'L' },
+            RLIMIT: { route_short_name: 'L' },
+            ROUTSIDE: { route_short_name: 'O' },
+            RPAST: { route_short_name: 'P' },
+            RPASTOUT: { route_short_name: 'X' },
             RNONE: { route_short_name: 'N' },
             RSKIP: { route_short_name: 'S' },
             RWRONG: { route_short_name: 'W' }
@@ -145,7 +154,10 @@ describe('Realtime stop arrivals', () => {
             ['C1A', { stop_id: 'STOP1', departure: { time: eventTime(3) } }],
             ['C1B', { stop_id: 'STOP1', departure: { time: eventTime(4) } }],
             ['C4', { stop_id: 'STOP1', departure: { time: eventTime(18) } }],
-            ['LATE', { stop_id: 'STOP1', departure: { time: eventTime(21) } }],
+            ['WITHIN_LIMIT', { stop_id: 'STOP1', departure: { time: eventTime(119) } }],
+            ['OUTSIDE_LIMIT', { stop_id: 'STOP1', departure: { time: eventTime(121) } }],
+            ['PAST_WITHIN_LIMIT', { stop_id: 'STOP1', departure: { time: eventTime(-60) } }],
+            ['PAST_OUTSIDE_LIMIT', { stop_id: 'STOP1', departure: { time: eventTime(-121) } }],
             ['NO_UPDATE', { stop_id: 'STOP1' }],
             ['SKIPPED', { stop_id: 'STOP1', schedule_relationship: 'SKIPPED', departure: { time: eventTime(6) } }],
             ['WRONG_STOP', { stop_id: 'STOP2', departure: { time: eventTime(1) } }]
@@ -154,11 +166,14 @@ describe('Realtime stop arrivals', () => {
         }));
 
         try {
-            const arrivals = getRealtimeArrivals({ stop_id: 'STOP1' }, now, realtime);
+            const diagnostics = {};
+            const arrivals = getRealtimeArrivals({ stop_id: 'STOP1' }, now, realtime, diagnostics);
             expect(arrivals).toHaveLength(3);
             expect(arrivals.map(arrival => arrival.route_name)).toEqual(['52', 'C1', 'C4']);
             expect(arrivals.every(arrival => arrival.real_time)).toBe(true);
             expect(arrivals.map(arrival => arrival.trip_id)).toEqual(['T52', 'C1A', 'C4']);
+            expect(diagnostics.predictionsInWindow).toBe(6);
+            expect(diagnostics.upcomingPredictions).toBe(5);
         } finally {
             tripLookup.mockRestore();
             routeLookup.mockRestore();
