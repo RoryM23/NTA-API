@@ -174,6 +174,8 @@ describe('Realtime stop arrivals', () => {
             expect(arrivals.map(arrival => arrival.trip_id)).toEqual(['T52', 'C1A', 'C4']);
             expect(diagnostics.predictionsInWindow).toBe(6);
             expect(diagnostics.upcomingPredictions).toBe(5);
+            expect(diagnostics.eligibleRoutes).toEqual(['52', 'C1', 'C4', 'L']);
+            expect(diagnostics.returnedRoutes).toEqual(['52', 'C1', 'C4']);
         } finally {
             tripLookup.mockRestore();
             routeLookup.mockRestore();

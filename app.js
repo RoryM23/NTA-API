@@ -173,10 +173,16 @@ function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
         }
     }
 
-    return [...arrivalsByRoute.values()]
-        .sort((a, b) => a.departure - b.departure)
-        .slice(0, 3)
-        .map(formatStopArrival);
+    const orderedArrivals = [...arrivalsByRoute.values()]
+        .sort((a, b) => a.departure - b.departure);
+    diagnostics.eligibleRoutes = orderedArrivals.map(item =>
+        item.route.route_short_name || item.routeId
+    );
+    const selectedArrivals = orderedArrivals.slice(0, 3);
+    diagnostics.returnedRoutes = selectedArrivals.map(item =>
+        item.route.route_short_name || item.routeId
+    );
+    return selectedArrivals.map(formatStopArrival);
 }
 
 function formatStopArrival(item) {
@@ -257,7 +263,8 @@ function createApp() {
                 `timed updates=${diagnostics.timedStopUpdates}, ` +
                 `predictions within +/-2 hours=${diagnostics.predictionsInWindow}, ` +
                 `upcoming predictions within 2 hours=${diagnostics.upcomingPredictions}, ` +
-                `distinct routes returned=${items.length}`
+                `eligible routes=[${diagnostics.eligibleRoutes.join(', ')}], ` +
+                `returned routes=[${diagnostics.returnedRoutes.join(', ')}]`
             );
 
             if (items.length === 0) {
