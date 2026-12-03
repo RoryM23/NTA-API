@@ -197,19 +197,50 @@ function createApp() {
 
 async function startServer(options = {}) {
     const updateConfig = configLoader.loadGTFSUpdateConfig();
-    const gtfsDirectory = path.isAbsolute(updateConfig.gtfs_directory)
-        ? updateConfig.gtfs_directory
-        : path.resolve(__dirname, updateConfig.gtfs_directory);
+    for (const key of ['gtfs_directory', 'temp_directory', 'backup_directory']) {
+        if (!path.isAbsolute(updateConfig[key])) {
+            updateConfig[key] = path.resolve(__dirname, updateConfig[key]);
+        }
+    }
+
+    let updateResult = null;
+    if (updateConfig.enabled) {
+        console.log(`${new Date().toISOString()}: -I- Downloading fresh GTFS data before server startup`);
+        try {
+            updateResult = await gtfsUpdater.performUpdate(updateConfig);
+        } catch (error) {
+            updateResult = {
+                status: 'failed',
+                error: { message: error.message }
+            };
+        }
+        if (updateResult.status !== 'success') {
+            console.warn(
+                `${new Date().toISOString()}: -W- Startup GTFS update failed: ${
+                    updateResult.error ? updateResult.error.message : updateResult.status
+                }`
+            );
+        }
+    }
+
+    const gtfsDirectory = updateConfig.gtfs_directory;
     const requiredFiles = ['routes.txt', 'stops.txt', 'stop_times.txt', 'trips.txt'];
     const missingFiles = requiredFiles.filter(fileName =>
         !fs.existsSync(path.join(gtfsDirectory, fileName))
     );
     if (missingFiles.length > 0) {
+        const updateError = updateResult && updateResult.error
+            ? ` Startup update error: ${updateResult.error.message}`
+            : '';
         throw new Error(
-            `Cannot start: missing GTFS files in ${gtfsDirectory}: ${missingFiles.join(', ')}`
+            `Cannot start: missing GTFS files in ${gtfsDirectory}: ${missingFiles.join(', ')}.${updateError}`
         );
     }
-    gtfsData.loadGTFSData(gtfsDirectory);
+
+    if (!updateResult || updateResult.status !== 'success') {
+        gtfsData.loadGTFSData(gtfsDirectory);
+    }
+
     gtfsUpdater.startUpdateScheduler(updateConfig);
 
     const port = Number(options.port || process.env.PORT || 3000);
@@ -230,8 +261,10 @@ async function startServer(options = {}) {
         setTimeout(() => process.exit(1), 30000).unref();
     };
 
-    process.once('SIGTERM', () => shutdown('SIGTERM'));
-    process.once('SIGINT', () => shutdown('SIGINT'));
+    if (options.handleSignals !== false) {
+        process.once('SIGTERM', () => shutdown('SIGTERM'));
+        process.once('SIGINT', () => shutdown('SIGINT'));
+    }
     return server;
 }
 

@@ -1,4 +1,5 @@
 const fs = require('fs');
+const path = require('path');
 
 // Default configuration values
 const DEFAULT_CONFIG = {
@@ -17,7 +18,7 @@ const DEFAULT_CONFIG = {
  * @param {string} configPath - Path to config.json file
  * @returns {object} Validated configuration with defaults applied
  */
-function loadGTFSUpdateConfig(configPath = './config/config.json') {
+function loadGTFSUpdateConfig(configPath = path.join(__dirname, 'config', 'config.json')) {
     let d = Date.now();
     let config = {};
     
