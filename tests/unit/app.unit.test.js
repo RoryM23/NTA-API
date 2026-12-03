@@ -97,6 +97,42 @@ describe('Realtime stop arrivals', () => {
         }
     });
 
+    test('uses realtime delay to include a trip whose scheduled departure has passed', () => {
+        const now = new Date(2026, 6, 1, 10, 0, 0);
+        const tripLookup = jest.spyOn(gtfsData, 'findTripById')
+            .mockReturnValue({ route_id: 'R1', trip_headsign: 'Town' });
+        const routeLookup = jest.spyOn(gtfsData, 'findRouteById')
+            .mockReturnValue({ route_short_name: '1' });
+        const stopTimeLookup = jest.spyOn(gtfsData, 'findStopTimesByTripId')
+            .mockReturnValue([{
+                trip_id: 'T1',
+                stop_id: 'STOP1',
+                stop_sequence: '1',
+                departure_time: '09:55:00'
+            }]);
+
+        try {
+            const arrivals = getRealtimeArrivals({ stop_id: 'STOP1' }, now, [{
+                trip_update: {
+                    trip: { trip_id: 'T1' },
+                    stop_time_update: [{
+                        stop_id: 'STOP1',
+                        departure: { delay: 600 }
+                    }]
+                }
+            }]);
+
+            expect(arrivals).toHaveLength(1);
+            expect(arrivals[0].route_name).toBe('1');
+            expect(arrivals[0].departure_time).toBe('10:05');
+            expect(arrivals[0].real_time).toBe(true);
+        } finally {
+            tripLookup.mockRestore();
+            routeLookup.mockRestore();
+            stopTimeLookup.mockRestore();
+        }
+    });
+
     test('returns upcoming realtime arrivals within two hours, one per route', () => {
         const now = new Date('2026-07-01T10:00:00.000Z');
         const departures = {
@@ -174,6 +210,14 @@ describe('Realtime stop arrivals', () => {
             expect(arrivals.map(arrival => arrival.trip_id)).toEqual(['T52', 'C1A', 'C4']);
             expect(diagnostics.predictionsInWindow).toBe(6);
             expect(diagnostics.upcomingPredictions).toBe(5);
+            expect(diagnostics.pastDepartures).toEqual([{
+                route: 'P',
+                predictedAt: '2026-07-01T09:00:00.000Z',
+                minutesFromNow: -60,
+                scheduledTime: '09:00:00',
+                realtimeTime: 1782896400,
+                delaySeconds: null
+            }]);
             expect(diagnostics.eligibleRoutes).toEqual(['52', 'C1', 'C4', 'L']);
             expect(diagnostics.returnedRoutes).toEqual(['52', 'C1', 'C4']);
         } finally {

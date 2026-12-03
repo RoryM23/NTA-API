@@ -108,6 +108,7 @@ function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
     diagnostics.timedStopUpdates = 0;
     diagnostics.predictionsInWindow = 0;
     diagnostics.upcomingPredictions = 0;
+    diagnostics.pastDepartures = [];
 
     for (const entity of realtimeEntities) {
         const tripUpdate = entity && entity.trip_update;
@@ -153,7 +154,18 @@ function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
             const departure = getScheduledTimestamp(matchedStopTime, now, event);
             if (!departure || departure < windowStart || departure > cutoff) continue;
             diagnostics.predictionsInWindow++;
-            if (departure < now) continue;
+            if (departure < now) {
+                diagnostics.pastDepartures.push({
+                    route: route.route_short_name || routeId,
+                    predictedAt: departure.toISOString(),
+                    minutesFromNow: Math.floor((departure.getTime() - now.getTime()) / 60000),
+                    scheduledTime: matchedStopTime.departure_time ||
+                        matchedStopTime.arrival_time || null,
+                    realtimeTime: event.time == null ? null : event.time,
+                    delaySeconds: event.delay == null ? null : event.delay
+                });
+                continue;
+            }
             diagnostics.upcomingPredictions++;
 
             const routeName = route.route_short_name;
@@ -258,11 +270,18 @@ function createApp() {
             const diagnostics = {};
             const items = getRealtimeArrivals(stop, now, realtime.entity, diagnostics);
             console.log(
-                `Stop ${req.params.code}: realtime entities=${diagnostics.entities}, ` +
+                `Stop ${req.params.code}: server time=${now.toISOString()}, ` +
+                `realtime entities=${diagnostics.entities}, ` +
                 `matching stop updates=${diagnostics.matchedStopUpdates}, ` +
                 `timed updates=${diagnostics.timedStopUpdates}, ` +
                 `predictions within +/-2 hours=${diagnostics.predictionsInWindow}, ` +
                 `upcoming predictions within 2 hours=${diagnostics.upcomingPredictions}, ` +
+                `past predictions=[${diagnostics.pastDepartures.map(item =>
+                    `${item.route}@${item.predictedAt} (${item.minutesFromNow} min; ` +
+                    `scheduled=${item.scheduledTime || 'unknown'}, ` +
+                    `realtimeTime=${item.realtimeTime == null ? 'none' : item.realtimeTime}, ` +
+                    `delay=${item.delaySeconds == null ? 'none' : item.delaySeconds}s)`
+                ).join(', ')}], ` +
                 `eligible routes=[${diagnostics.eligibleRoutes.join(', ')}], ` +
                 `returned routes=[${diagnostics.returnedRoutes.join(', ')}]`
             );
