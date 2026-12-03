@@ -52,49 +52,112 @@ function formatMinutes(minutes) {
     return `${minutes} min`;
 }
 
-function getPlannedDepartures(stop, from, to) {
-    return gtfsData.findStopTimesByStopId(stop.stop_id)
-        .filter(stopTime => String(stopTime.pickup_type || '0') === '0')
-        .map(stopTime => {
-            const departure = parseGtfsTime(stopTime.departure_time, from);
-            return departure ? { stopTime, departure } : null;
-        })
-        .filter(item => item && item.departure >= from && item.departure < to)
-        .sort((a, b) => a.departure - b.departure);
+function matchesStopTime(stopTime, tripId, stop, update) {
+    if (String(stopTime.trip_id) !== String(tripId) ||
+        String(stopTime.stop_id) !== String(stop.stop_id)) {
+        return false;
+    }
+    if (update.stop_id !== undefined &&
+        String(update.stop_id) !== String(stop.stop_id)) {
+        return false;
+    }
+    if (update.stop_sequence !== undefined &&
+        String(stopTime.stop_sequence) !== String(update.stop_sequence)) {
+        return false;
+    }
+    return update.stop_id !== undefined || update.stop_sequence !== undefined;
 }
 
-function applyRealtimeUpdate(item, realtimeEntities) {
-    const trip = realtimeEntities
-        .map(entity => entity.trip_update)
-        .find(update => update && update.trip && update.trip.trip_id === item.stopTime.trip_id);
-
-    if (!trip) return item;
-
-    const stopUpdate = (trip.stop_time_update || []).find(update =>
-        update.stop_id === item.stopTime.stop_id &&
-        update.schedule_relationship !== 'SKIPPED'
-    );
-    if (!stopUpdate) return item;
-
-    const delaySeconds = stopUpdate.departure && stopUpdate.departure.delay;
-    if (Number.isFinite(Number(delaySeconds))) {
-        item.departure = new Date(item.departure.getTime() + Number(delaySeconds) * 1000);
+function getScheduledTimestamp(stopTime, now, event) {
+    const timeValue = event && event.time;
+    if (timeValue !== undefined && timeValue !== null && timeValue !== '' &&
+        Number.isFinite(Number(timeValue))) {
+        return new Date(Number(timeValue) * 1000);
     }
-    item.realTime = true;
-    return item;
+
+    const delay = event && event.delay;
+    if (delay === undefined || delay === null || delay === '' ||
+        !Number.isFinite(Number(delay))) {
+        return null;
+    }
+
+    const scheduledTime = stopTime.departure_time || stopTime.arrival_time;
+    if (!scheduledTime) return null;
+    const candidates = [-1, 0, 1]
+        .map(dayOffset => {
+            const serviceDate = new Date(now);
+            serviceDate.setDate(serviceDate.getDate() + dayOffset);
+            const scheduled = parseGtfsTime(scheduledTime, serviceDate);
+            return scheduled ? new Date(scheduled.getTime() + Number(delay) * 1000) : null;
+        })
+        .filter(Boolean);
+
+    return candidates.sort((a, b) =>
+        Math.abs(a.getTime() - now.getTime()) - Math.abs(b.getTime() - now.getTime())
+    )[0] || null;
+}
+
+function getRealtimeArrivals(stop, now, realtimeEntities) {
+    const cutoff = new Date(now.getTime() + 20 * 60 * 1000);
+    const arrivalsByRoute = new Map();
+
+    for (const entity of realtimeEntities) {
+        const tripUpdate = entity && entity.trip_update;
+        const descriptor = tripUpdate && tripUpdate.trip;
+        if (!descriptor || !descriptor.trip_id ||
+            ['CANCELED', 'DELETED'].includes(descriptor.schedule_relationship)) {
+            continue;
+        }
+
+        const tripId = descriptor.trip_id;
+        const staticTrip = gtfsData.findTripById(tripId);
+        const routeId = staticTrip ? staticTrip.route_id : descriptor.route_id;
+        const route = routeId ? gtfsData.findRouteById(routeId) : null;
+        if (!staticTrip || !route) continue;
+
+        for (const stopUpdate of tripUpdate.stop_time_update || []) {
+            if (['SKIPPED', 'NO_DATA'].includes(stopUpdate.schedule_relationship)) continue;
+
+            const stopTime = gtfsData.findStopTimesByTripId(tripId)
+                .find(item => matchesStopTime(item, tripId, stop, stopUpdate));
+            if (!stopTime) continue;
+
+            const departureEvent = stopUpdate.departure;
+            const arrivalEvent = stopUpdate.arrival;
+            const event = departureEvent &&
+                (departureEvent.time != null || departureEvent.delay != null)
+                ? departureEvent
+                : arrivalEvent;
+            if (!event || (event.time == null && event.delay == null)) continue;
+
+            const departure = getScheduledTimestamp(stopTime, now, event);
+            if (!departure || departure < now || departure > cutoff) continue;
+
+            const routeName = route.route_short_name;
+            const routeKey = String(routeName || routeId);
+            const arrival = { stopTime, departure, staticTrip, route, realTime: true };
+            const previous = arrivalsByRoute.get(routeKey);
+            if (!previous || departure < previous.departure) {
+                arrivalsByRoute.set(routeKey, arrival);
+            }
+        }
+    }
+
+    return [...arrivalsByRoute.values()]
+        .sort((a, b) => a.departure - b.departure)
+        .slice(0, 3)
+        .map(formatStopArrival);
 }
 
 function formatStopArrival(item) {
-    const trip = gtfsData.findTripById(item.stopTime.trip_id);
-    const route = trip ? gtfsData.findRouteById(trip.route_id) : null;
     const numericMinutes = Math.floor((item.departure - new Date()) / 60000);
 
     return {
         trip_id: item.stopTime.trip_id,
         stop_id: item.stopTime.stop_id,
-        route_id: trip ? trip.route_id : null,
-        route_name: route ? route.route_short_name : null,
-        stop_headsign: trip ? trip.trip_headsign : item.stopTime.stop_headsign || null,
+        route_id: item.staticTrip.route_id,
+        route_name: item.route.route_short_name,
+        stop_headsign: item.staticTrip.trip_headsign || item.stopTime.stop_headsign || null,
         operating_day: item.departure.toISOString().slice(0, 10),
         departure_time: item.departure.toTimeString().slice(0, 5),
         mins_to_departure: formatMinutes(numericMinutes),
@@ -153,31 +216,19 @@ function createApp() {
                 return res.status(404).json({ message: 'Stop not found', code: req.params.code });
             }
 
+            const realtime = await fetchRealtimeFeed();
             const now = new Date();
-            const to = new Date(now.getTime() + 2 * 60 * 60 * 1000);
-            let items = getPlannedDepartures(stop, now, to).slice(0, 20);
-
-            let realtimeEntities = [];
-            try {
-                const realtime = await fetchRealtimeFeed();
-                realtimeEntities = realtime.entity;
-            } catch (error) {
-                console.error(`${new Date().toISOString()}: -E- Realtime feed unavailable: ${error.message}`);
-            }
-
-            items = items
-                .map(item => applyRealtimeUpdate(item, realtimeEntities))
-                .filter(item => item.departure >= new Date())
-                .sort((a, b) => a.departure - b.departure)
-                .slice(0, 3)
-                .map(formatStopArrival);
+            const items = getRealtimeArrivals(stop, now, realtime.entity);
 
             if (items.length === 0) {
-                return res.status(202).json({ message: 'No upcoming departures found', stop_code: req.params.code });
+                return res.status(202).json({
+                    message: 'No realtime arrivals within 20 minutes',
+                    stop_code: req.params.code
+                });
             }
 
             const response = [...items];
-            response.push({ current_time: new Date().toISOString().slice(11, 16) });
+            response.push(new Date().toISOString().slice(11, 16));
             return res.json(response);
         } catch (error) {
             return next(error);
@@ -276,5 +327,6 @@ module.exports = {
     createApp,
     startServer,
     parseGtfsTime,
-    fetchRealtimeFeed
+    fetchRealtimeFeed,
+    getRealtimeArrivals
 };

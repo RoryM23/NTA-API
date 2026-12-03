@@ -5,12 +5,12 @@ const path = require('path');
 const gtfsData = require('../../gtfsData');
 const gtfsUpdater = require('../../gtfsUpdater');
 const configLoader = require('../../configLoader');
-const { createApp, startServer } = require('../../app');
+const { createApp, getRealtimeArrivals, startServer } = require('../../app');
 
-function request(server, path) {
+function request(server, requestPath) {
     return new Promise((resolve, reject) => {
         const address = server.address();
-        http.get({ hostname: '127.0.0.1', port: address.port, path }, response => {
+        http.get({ hostname: '127.0.0.1', port: address.port, path: requestPath }, response => {
             let body = '';
             response.on('data', chunk => {
                 body += chunk;
@@ -65,6 +65,77 @@ describe('Express API', () => {
         const result = await request(server, '/stops/NOT-A-REAL-STOP');
         expect(result.status).toBe(404);
         expect(result.body.message).toBe('Stop not found');
+    });
+});
+
+describe('Realtime stop arrivals', () => {
+    test('returns only fresh realtime arrivals, one per route, within 20 minutes', () => {
+        const now = new Date('2026-07-01T10:00:00.000Z');
+        const departures = {
+            T52: '10:02:00',
+            C1A: '10:03:00',
+            C1B: '10:04:00',
+            C4: '10:18:00',
+            LATE: '10:21:00',
+            NO_UPDATE: '10:05:00',
+            SKIPPED: '10:06:00',
+            WRONG_STOP: '10:01:00'
+        };
+        const trips = {
+            T52: { route_id: 'R52', trip_headsign: 'Town' },
+            C1A: { route_id: 'RC1', trip_headsign: 'Station' },
+            C1B: { route_id: 'RC1', trip_headsign: 'Station' },
+            C4: { route_id: 'RC4', trip_headsign: 'Maynooth' },
+            LATE: { route_id: 'RLATE', trip_headsign: 'Late' },
+            NO_UPDATE: { route_id: 'RNONE', trip_headsign: 'No update' },
+            SKIPPED: { route_id: 'RSKIP', trip_headsign: 'Skipped' },
+            WRONG_STOP: { route_id: 'RWRONG', trip_headsign: 'Other stop' }
+        };
+        const routes = {
+            R52: { route_short_name: '52' },
+            RC1: { route_short_name: 'C1' },
+            RC4: { route_short_name: 'C4' },
+            RLATE: { route_short_name: 'L' },
+            RNONE: { route_short_name: 'N' },
+            RSKIP: { route_short_name: 'S' },
+            RWRONG: { route_short_name: 'W' }
+        };
+        const tripLookup = jest.spyOn(gtfsData, 'findTripById')
+            .mockImplementation(tripId => trips[tripId]);
+        const routeLookup = jest.spyOn(gtfsData, 'findRouteById')
+            .mockImplementation(routeId => routes[routeId]);
+        const stopTimeLookup = jest.spyOn(gtfsData, 'findStopTimesByTripId')
+            .mockImplementation(tripId => [{
+                trip_id: tripId,
+                stop_id: 'STOP1',
+                stop_sequence: '1',
+                departure_time: departures[tripId]
+            }]);
+        const eventTime = minutes => Math.floor((now.getTime() + minutes * 60000) / 1000);
+        const realtime = [
+            ['T52', { stop_id: 'STOP1', departure: { time: eventTime(2) } }],
+            ['C1A', { stop_id: 'STOP1', departure: { time: eventTime(3) } }],
+            ['C1B', { stop_id: 'STOP1', departure: { time: eventTime(4) } }],
+            ['C4', { stop_id: 'STOP1', departure: { time: eventTime(18) } }],
+            ['LATE', { stop_id: 'STOP1', departure: { time: eventTime(21) } }],
+            ['NO_UPDATE', { stop_id: 'STOP1' }],
+            ['SKIPPED', { stop_id: 'STOP1', schedule_relationship: 'SKIPPED', departure: { time: eventTime(6) } }],
+            ['WRONG_STOP', { stop_id: 'STOP2', departure: { time: eventTime(1) } }]
+        ].map(([tripId, stopTimeUpdate]) => ({
+            trip_update: { trip: { trip_id: tripId }, stop_time_update: [stopTimeUpdate] }
+        }));
+
+        try {
+            const arrivals = getRealtimeArrivals({ stop_id: 'STOP1' }, now, realtime);
+            expect(arrivals).toHaveLength(3);
+            expect(arrivals.map(arrival => arrival.route_name)).toEqual(['52', 'C1', 'C4']);
+            expect(arrivals.every(arrival => arrival.real_time)).toBe(true);
+            expect(arrivals.map(arrival => arrival.trip_id)).toEqual(['T52', 'C1A', 'C4']);
+        } finally {
+            tripLookup.mockRestore();
+            routeLookup.mockRestore();
+            stopTimeLookup.mockRestore();
+        }
     });
 });
 

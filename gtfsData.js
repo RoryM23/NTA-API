@@ -18,6 +18,7 @@ let routesByShortName = new Map();
 let stopsByCode = new Map();
 let tripsById = new Map();
 let stopTimesByStopId = new Map();
+let stopTimesByTripId = new Map();
 
 function parseCsvFile(filePath) {
     const content = fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
@@ -231,11 +232,17 @@ function rebuildIndexes() {
     stopsByCode = new Map(stops.filter(stop => stop.stop_code).map(stop => [String(stop.stop_code).toUpperCase(), stop]));
     tripsById = new Map(planned_trips.map(trip => [trip.trip_id, trip]));
     stopTimesByStopId = new Map();
+    stopTimesByTripId = new Map();
     for (const stopTime of stop_times) {
         if (!stopTimesByStopId.has(stopTime.stop_id)) {
             stopTimesByStopId.set(stopTime.stop_id, []);
         }
         stopTimesByStopId.get(stopTime.stop_id).push(stopTime);
+
+        if (!stopTimesByTripId.has(stopTime.trip_id)) {
+            stopTimesByTripId.set(stopTime.trip_id, []);
+        }
+        stopTimesByTripId.get(stopTime.trip_id).push(stopTime);
     }
 }
 
@@ -259,6 +266,10 @@ function findStopTimesByStopId(stopId) {
     return stopTimesByStopId.get(stopId) || [];
 }
 
+function findStopTimesByTripId(tripId) {
+    return stopTimesByTripId.get(tripId) || [];
+}
+
 module.exports = {
     loadGTFSData,
     getRoutes,
@@ -269,5 +280,6 @@ module.exports = {
     findRouteById,
     findStopByCode,
     findTripById,
-    findStopTimesByStopId
+    findStopTimesByStopId,
+    findStopTimesByTripId
 };
