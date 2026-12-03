@@ -1,11 +1,11 @@
 const express = require('express');
 const fetch = require('node-fetch');
 const path = require('path');
-const fs = require('fs');
 const { api_key } = require('./config/config.json');
 const gtfsData = require('./gtfsData');
 const gtfsUpdater = require('./gtfsUpdater');
 const configLoader = require('./configLoader');
+const { validateGTFSFiles } = require('./fileManager');
 
 const REALTIME_URL = 'https://api.nationaltransport.ie/gtfsr/v2/gtfsr?format=json';
 let realtimeCache = { expiresAt: 0, data: null };
@@ -246,6 +246,24 @@ function createApp() {
     return app;
 }
 
+async function loadLocalGTFSIfValid(gtfsDirectory) {
+    const validation = await validateGTFSFiles(gtfsDirectory);
+    if (!validation.valid) {
+        const failures = Object.entries(validation.files)
+            .filter(([, result]) => !result.valid)
+            .map(([fileName, result]) => `${fileName}: ${result.error || 'invalid'}`)
+            .join('; ');
+        return { valid: false, error: failures };
+    }
+
+    try {
+        gtfsData.loadGTFSData(gtfsDirectory);
+        return { valid: true };
+    } catch (error) {
+        return { valid: false, error: error.message };
+    }
+}
+
 async function startServer(options = {}) {
     const updateConfig = configLoader.loadGTFSUpdateConfig();
     for (const key of ['gtfs_directory', 'temp_directory', 'backup_directory']) {
@@ -254,8 +272,12 @@ async function startServer(options = {}) {
         }
     }
 
+    let localFeed = await loadLocalGTFSIfValid(updateConfig.gtfs_directory);
     let updateResult = null;
-    if (updateConfig.enabled) {
+
+    if (localFeed.valid) {
+        console.log(`${new Date().toISOString()}: -I- Existing GTFS data is valid; skipping startup download`);
+    } else if (updateConfig.enabled) {
         console.log(`${new Date().toISOString()}: -I- Downloading fresh GTFS data before server startup`);
         try {
             updateResult = await gtfsUpdater.performUpdate(updateConfig);
@@ -272,24 +294,22 @@ async function startServer(options = {}) {
                 }`
             );
         }
+
+        if (updateResult.status === 'success') {
+            localFeed = { valid: true };
+        } else {
+            localFeed = await loadLocalGTFSIfValid(updateConfig.gtfs_directory);
+        }
     }
 
-    const gtfsDirectory = updateConfig.gtfs_directory;
-    const requiredFiles = ['routes.txt', 'stops.txt', 'stop_times.txt', 'trips.txt'];
-    const missingFiles = requiredFiles.filter(fileName =>
-        !fs.existsSync(path.join(gtfsDirectory, fileName))
-    );
-    if (missingFiles.length > 0) {
+    if (!localFeed.valid) {
         const updateError = updateResult && updateResult.error
-            ? ` Startup update error: ${updateResult.error.message}`
+            ? ` Startup update error: ${updateResult.error.message}.`
             : '';
         throw new Error(
-            `Cannot start: missing GTFS files in ${gtfsDirectory}: ${missingFiles.join(', ')}.${updateError}`
+            `Cannot start: no valid GTFS data in ${updateConfig.gtfs_directory}. ` +
+            `${localFeed.error || 'Automatic updates are disabled.'}${updateError}`
         );
-    }
-
-    if (!updateResult || updateResult.status !== 'success') {
-        gtfsData.loadGTFSData(gtfsDirectory);
     }
 
     gtfsUpdater.startUpdateScheduler(updateConfig);

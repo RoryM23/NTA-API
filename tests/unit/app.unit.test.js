@@ -140,6 +140,55 @@ describe('Realtime stop arrivals', () => {
 });
 
 describe('Server startup', () => {
+    test('uses a valid local GTFS feed without downloading on startup', async () => {
+        const testDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'nta-startup-valid-'));
+        const gtfsDirectory = path.join(testDirectory, 'GTFS');
+        fs.mkdirSync(gtfsDirectory);
+        fs.writeFileSync(
+            path.join(gtfsDirectory, 'routes.txt'),
+            'route_id,route_short_name,route_long_name,route_type\nR1,1,Route One,3\n'
+        );
+        fs.writeFileSync(
+            path.join(gtfsDirectory, 'stops.txt'),
+            'stop_id,stop_name,stop_lat,stop_lon\nS1,Stop One,53.0,-6.0\n'
+        );
+        fs.writeFileSync(
+            path.join(gtfsDirectory, 'stop_times.txt'),
+            'trip_id,arrival_time,departure_time,stop_id,stop_sequence\nT1,10:00:00,10:00:00,S1,1\n'
+        );
+        fs.writeFileSync(
+            path.join(gtfsDirectory, 'trips.txt'),
+            'route_id,service_id,trip_id\nR1,WK,T1\n'
+        );
+        const config = {
+            enabled: true,
+            url: 'https://example.test/gtfs.zip',
+            schedule_interval_hours: 24,
+            retry_attempts: 0,
+            retry_delay_seconds: 0,
+            gtfs_directory: gtfsDirectory,
+            temp_directory: path.join(testDirectory, 'temp'),
+            backup_directory: path.join(testDirectory, 'temp', 'backup')
+        };
+        const loadConfig = jest.spyOn(configLoader, 'loadGTFSUpdateConfig').mockReturnValue(config);
+        const performUpdate = jest.spyOn(gtfsUpdater, 'performUpdate');
+        const startScheduler = jest.spyOn(gtfsUpdater, 'startUpdateScheduler').mockImplementation(() => {});
+
+        let server;
+        try {
+            server = await startServer({ port: 0, handleSignals: false });
+            expect(performUpdate).not.toHaveBeenCalled();
+            expect(startScheduler).toHaveBeenCalled();
+            expect(gtfsData.getRoutes()[0].route_short_name).toBe('1');
+        } finally {
+            if (server) await new Promise(resolve => server.close(resolve));
+            loadConfig.mockRestore();
+            performUpdate.mockRestore();
+            startScheduler.mockRestore();
+            fs.rmSync(testDirectory, { recursive: true, force: true });
+        }
+    });
+
     test('downloads GTFS data before listening when automatic updates are enabled', async () => {
         const testDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'nta-startup-test-'));
         const gtfsDirectory = path.join(testDirectory, 'GTFS');

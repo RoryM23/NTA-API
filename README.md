@@ -108,9 +108,10 @@ npm start
 ```
 
 The server starts on port `3000` by default. Set `PORT` to change the listen port.
-When GTFS auto-updates are enabled, startup downloads, validates, and loads a fresh
-feed before opening the API port. If the download fails, existing GTFS files are
-used as a fallback; without usable local data, startup stops with an error.
+At startup, the service validates and loads the local GTFS feed first. If it is
+missing or invalid and GTFS auto-updates are enabled, it downloads and loads a
+fresh feed before opening the API port. If the download fails, valid local data
+is used as a fallback; without any usable feed, startup stops with an error.
 
 On Linux, start through the project script so it changes to the project directory
 before loading `config/GTFS`:
