@@ -1,4 +1,6 @@
-config/*
+config/config.json
+config/*.local.json
+config/GTFS/*
 node_modules
 logs
 .vscode

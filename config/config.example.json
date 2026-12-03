@@ -1,0 +1,13 @@
+{
+  "api_key": "replace-with-your-NTA-api-key",
+  "gtfs_update": {
+    "enabled": true,
+    "url": "https://www.transportforireland.ie/transitData/Data/GTFS_Realtime.zip",
+    "schedule_interval_hours": 24,
+    "retry_attempts": 3,
+    "retry_delay_seconds": 300,
+    "gtfs_directory": "./config/GTFS",
+    "temp_directory": "./temp",
+    "backup_directory": "./temp/backup"
+  }
+}

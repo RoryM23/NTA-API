@@ -70,7 +70,13 @@ function parseCsvFile(filePath) {
  * @param {string} gtfsDirectory - Path to directory containing GTFS files
  * @throws {Error} If files cannot be read or parsed
  */
+function resolveProjectPath(directory) {
+    if (path.isAbsolute(directory)) return directory;
+    return path.resolve(__dirname, directory);
+}
+
 function loadGTFSData(gtfsDirectory = './config/GTFS') {
+    gtfsDirectory = resolveProjectPath(gtfsDirectory);
     const d = Date.now();
     
     // Backup current state before attempting to load new data

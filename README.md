@@ -109,6 +109,14 @@ npm start
 
 The server starts on port `3000` by default. Set `PORT` to change the listen port.
 
+On Linux, start through the project script so it changes to the project directory
+before loading `config/GTFS`:
+
+```bash
+chmod +x run.sh
+./run.sh
+```
+
 ### Using the Convenience Scripts
 
 For Unix/Linux/Mac:

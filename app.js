@@ -1,5 +1,7 @@
 const express = require('express');
 const fetch = require('node-fetch');
+const path = require('path');
+const fs = require('fs');
 const { api_key } = require('./config/config.json');
 const gtfsData = require('./gtfsData');
 const gtfsUpdater = require('./gtfsUpdater');
@@ -195,7 +197,19 @@ function createApp() {
 
 async function startServer(options = {}) {
     const updateConfig = configLoader.loadGTFSUpdateConfig();
-    gtfsData.loadGTFSData(updateConfig.gtfs_directory);
+    const gtfsDirectory = path.isAbsolute(updateConfig.gtfs_directory)
+        ? updateConfig.gtfs_directory
+        : path.resolve(__dirname, updateConfig.gtfs_directory);
+    const requiredFiles = ['routes.txt', 'stops.txt', 'stop_times.txt', 'trips.txt'];
+    const missingFiles = requiredFiles.filter(fileName =>
+        !fs.existsSync(path.join(gtfsDirectory, fileName))
+    );
+    if (missingFiles.length > 0) {
+        throw new Error(
+            `Cannot start: missing GTFS files in ${gtfsDirectory}: ${missingFiles.join(', ')}`
+        );
+    }
+    gtfsData.loadGTFSData(gtfsDirectory);
     gtfsUpdater.startUpdateScheduler(updateConfig);
 
     const port = Number(options.port || process.env.PORT || 3000);
