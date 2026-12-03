@@ -23,6 +23,17 @@ const cron = require('node-cron');
  * @returns {Promise<object>} Update status object
  */
 async function performUpdate(config) {
+    if (updateInProgress) {
+        return {
+            status: 'skipped',
+            startTime: new Date(),
+            endTime: new Date(),
+            filesUpdated: [],
+            recordCounts: {},
+            error: { message: 'Another GTFS update is already in progress', phase: 'lock' }
+        };
+    }
+    updateInProgress = true;
     let d = Date.now();
     
     const updateStatus = {
@@ -315,12 +326,15 @@ async function performUpdate(config) {
         console.log(`${Date(d)}: -E- ========================================`);
         
         return updateStatus;
+    } finally {
+        updateInProgress = false;
     }
 }
 
 // Scheduler state
 let scheduledTask = null;
 let updateConfig = null;
+let updateInProgress = false;
 
 /**
  * Start the GTFS update scheduler

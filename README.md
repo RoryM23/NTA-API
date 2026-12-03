@@ -104,10 +104,10 @@ If any configuration value is missing or invalid, the system will use sensible d
 ### Start the Server
 
 ```bash
-node app.js
+npm start
 ```
 
-The server will start on port 8080 (or the port specified in your environment).
+The server starts on port `3000` by default. Set `PORT` to change the listen port.
 
 ### Using the Convenience Scripts
 
@@ -133,7 +133,7 @@ Returns all trips for the specified route code.
 
 **Example:**
 ```bash
-curl http://localhost:8080/trips/1
+curl http://localhost:3000/trips/1
 ```
 
 ### Get Stop Information
@@ -146,8 +146,16 @@ Returns information about a specific stop by its stop code.
 
 **Example:**
 ```bash
-curl http://localhost:8080/stops/8220DB000123
+curl http://localhost:3000/stops/8220DB000123
 ```
+
+### Health Check
+
+```
+GET /health
+```
+
+Returns the process status and counts of loaded GTFS records.
 
 ## GTFS Auto-Update Mechanism
 
@@ -217,6 +225,17 @@ Fri Nov 21 2025 10:00:11: -I- GTFS update completed successfully
 
 ```bash
 npm test
+```
+
+Additional test and quality scripts:
+
+```bash
+npm run test:unit
+npm run test:integration
+npm run test:property
+npm run lint
+npm run format
+npm run check
 ```
 
 ### Run Property-Based Tests Only

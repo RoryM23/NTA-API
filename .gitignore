@@ -4,3 +4,5 @@ logs
 .vscode
 temp/
 kiro
+coverage
+.DS_Store

@@ -444,16 +444,16 @@ describe('File Manager - Unit Tests', () => {
             expect(fs.existsSync(path.join(testBackupDir, 'stops.txt'))).toBe(false);
         });
         
-        test('should clean up extracted files in temp root', async () => {
-            // Create extracted files
-            fs.writeFileSync(path.join(testTempDir, 'routes.txt'), 'extracted');
-            fs.writeFileSync(path.join(testTempDir, 'stops.txt'), 'extracted');
+        test('should clean up the extracted directory', async () => {
+            const extractedDir = path.join(testTempDir, 'extracted');
+            fs.mkdirSync(extractedDir, { recursive: true });
+            fs.writeFileSync(path.join(extractedDir, 'routes.txt'), 'extracted');
+            fs.writeFileSync(path.join(extractedDir, 'stops.txt'), 'extracted');
             
             const result = await cleanup(testTempDir, testBackupDir);
             
             expect(result.success).toBe(true);
-            expect(fs.existsSync(path.join(testTempDir, 'routes.txt'))).toBe(false);
-            expect(fs.existsSync(path.join(testTempDir, 'stops.txt'))).toBe(false);
+            expect(fs.existsSync(extractedDir)).toBe(false);
         });
         
         test('should handle non-existent directories gracefully', async () => {

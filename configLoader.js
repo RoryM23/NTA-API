@@ -1,5 +1,4 @@
 const fs = require('fs');
-const path = require('path');
 
 // Default configuration values
 const DEFAULT_CONFIG = {

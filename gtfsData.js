@@ -5,7 +5,6 @@
  * module for managing in-memory GTFS data structures.
  */
 
-const csvToJson = require('convert-csv-to-json');
 const fs = require('fs');
 const path = require('path');
 
@@ -14,6 +13,57 @@ let stop_times = [];
 let routes = [];
 let stops = [];
 let planned_trips = [];
+let routesById = new Map();
+let routesByShortName = new Map();
+let stopsByCode = new Map();
+let tripsById = new Map();
+let stopTimesByStopId = new Map();
+
+function parseCsvFile(filePath) {
+    const content = fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
+    const rows = [];
+    let row = [];
+    let value = '';
+    let inQuotes = false;
+
+    for (let index = 0; index < content.length; index++) {
+        const character = content[index];
+        if (character === '"') {
+            if (inQuotes && content[index + 1] === '"') {
+                value += '"';
+                index++;
+            } else {
+                inQuotes = !inQuotes;
+            }
+        } else if (character === ',' && !inQuotes) {
+            row.push(value);
+            value = '';
+        } else if ((character === '\n' || character === '\r') && !inQuotes) {
+            if (character === '\r' && content[index + 1] === '\n') index++;
+            row.push(value);
+            value = '';
+            if (row.some(field => field.length > 0)) rows.push(row);
+            row = [];
+        } else {
+            value += character;
+        }
+    }
+
+    if (value.length > 0 || row.length > 0) {
+        row.push(value);
+        if (row.some(field => field.length > 0)) rows.push(row);
+    }
+
+    if (rows.length === 0) return [];
+    const headers = rows[0].map(header => header.trim());
+    return rows.slice(1).map(fields => {
+        const record = {};
+        headers.forEach((header, index) => {
+            record[header] = fields[index] === undefined ? '' : fields[index].trim();
+        });
+        return record;
+    });
+}
 
 /**
  * Load or reload GTFS data from files
@@ -44,7 +94,7 @@ function loadGTFSData(gtfsDirectory = './config/GTFS') {
         };
         
         // Verify all files exist before loading
-        for (const [key, filename] of Object.entries(files)) {
+        for (const [, filename] of Object.entries(files)) {
             const filePath = path.join(gtfsDirectory, filename);
             if (!fs.existsSync(filePath)) {
                 throw new Error(`Required GTFS file not found: ${filePath}`);
@@ -56,46 +106,41 @@ function loadGTFSData(gtfsDirectory = './config/GTFS') {
         let new_stop_times, new_routes, new_stops, new_planned_trips;
         
         try {
-            new_stop_times = csvToJson.fieldDelimiter(',').getJsonFromCsv(
-                path.join(gtfsDirectory, files.stop_times)
-            );
+            new_stop_times = parseCsvFile(path.join(gtfsDirectory, files.stop_times));
             console.log(`${Date(d)}: -I- Loaded ${new_stop_times.length} stop_times records`);
         } catch (error) {
             throw new Error(`Failed to parse stop_times.txt: ${error.message}`);
         }
         
         try {
-            new_routes = csvToJson.fieldDelimiter(',').getJsonFromCsv(
-                path.join(gtfsDirectory, files.routes)
-            );
+            new_routes = parseCsvFile(path.join(gtfsDirectory, files.routes));
             console.log(`${Date(d)}: -I- Loaded ${new_routes.length} routes records`);
         } catch (error) {
             throw new Error(`Failed to parse routes.txt: ${error.message}`);
         }
         
         try {
-            new_stops = csvToJson.fieldDelimiter(',').getJsonFromCsv(
-                path.join(gtfsDirectory, files.stops)
-            );
+            new_stops = parseCsvFile(path.join(gtfsDirectory, files.stops));
             console.log(`${Date(d)}: -I- Loaded ${new_stops.length} stops records`);
         } catch (error) {
             throw new Error(`Failed to parse stops.txt: ${error.message}`);
         }
         
         try {
-            new_planned_trips = csvToJson.fieldDelimiter(',').getJsonFromCsv(
-                path.join(gtfsDirectory, files.trips)
-            );
+            new_planned_trips = parseCsvFile(path.join(gtfsDirectory, files.trips));
             console.log(`${Date(d)}: -I- Loaded ${new_planned_trips.length} trips records`);
         } catch (error) {
             throw new Error(`Failed to parse trips.txt: ${error.message}`);
         }
+
+        validateLoadedRecords(new_routes, new_stops, new_stop_times, new_planned_trips);
         
         // All files parsed successfully, now update the module-level variables
         stop_times = new_stop_times;
         routes = new_routes;
         stops = new_stops;
         planned_trips = new_planned_trips;
+        rebuildIndexes();
         
         console.log(`${Date(d)}: -I- GTFS data loaded successfully`);
         
@@ -105,6 +150,7 @@ function loadGTFSData(gtfsDirectory = './config/GTFS') {
         routes = backup.routes;
         stops = backup.stops;
         planned_trips = backup.planned_trips;
+        rebuildIndexes();
         
         const errorMsg = `Failed to load GTFS data: ${error.message}`;
         console.error(`${Date(d)}: -E- ${errorMsg}`);
@@ -144,10 +190,78 @@ function getTrips() {
     return planned_trips;
 }
 
+function validateLoadedRecords(newRoutes, newStops, newStopTimes, newTrips) {
+    const requiredFields = {
+        'routes.txt': ['route_id', 'route_short_name', 'route_long_name', 'route_type'],
+        'stops.txt': ['stop_id', 'stop_name', 'stop_lat', 'stop_lon'],
+        'stop_times.txt': ['trip_id', 'arrival_time', 'departure_time', 'stop_id', 'stop_sequence'],
+        'trips.txt': ['route_id', 'service_id', 'trip_id']
+    };
+    const datasets = [
+        ['routes.txt', newRoutes],
+        ['stops.txt', newStops],
+        ['stop_times.txt', newStopTimes],
+        ['trips.txt', newTrips]
+    ];
+
+    for (const [fileName, records] of datasets) {
+        if (!Array.isArray(records) || records.length === 0) {
+            throw new Error(`${fileName} contains no usable data rows`);
+        }
+        for (let index = 0; index < records.length; index++) {
+            for (const field of requiredFields[fileName]) {
+                if (records[index][field] === undefined || String(records[index][field]).trim() === '') {
+                    throw new Error(`${fileName} row ${index + 1} is missing required field ${field}`);
+                }
+            }
+        }
+    }
+
+}
+
+function rebuildIndexes() {
+    routesById = new Map(routes.map(route => [route.route_id, route]));
+    routesByShortName = new Map(routes.map(route => [String(route.route_short_name).toUpperCase(), route]));
+    stopsByCode = new Map(stops.filter(stop => stop.stop_code).map(stop => [String(stop.stop_code).toUpperCase(), stop]));
+    tripsById = new Map(planned_trips.map(trip => [trip.trip_id, trip]));
+    stopTimesByStopId = new Map();
+    for (const stopTime of stop_times) {
+        if (!stopTimesByStopId.has(stopTime.stop_id)) {
+            stopTimesByStopId.set(stopTime.stop_id, []);
+        }
+        stopTimesByStopId.get(stopTime.stop_id).push(stopTime);
+    }
+}
+
+function findRouteByShortName(shortName) {
+    return routesByShortName.get(String(shortName).toUpperCase()) || null;
+}
+
+function findStopByCode(code) {
+    return stopsByCode.get(String(code).toUpperCase()) || null;
+}
+
+function findTripById(tripId) {
+    return tripsById.get(tripId) || null;
+}
+
+function findRouteById(routeId) {
+    return routesById.get(routeId) || null;
+}
+
+function findStopTimesByStopId(stopId) {
+    return stopTimesByStopId.get(stopId) || [];
+}
+
 module.exports = {
     loadGTFSData,
     getRoutes,
     getStops,
     getStopTimes,
-    getTrips
+    getTrips,
+    findRouteByShortName,
+    findRouteById,
+    findStopByCode,
+    findTripById,
+    findStopTimesByStopId
 };

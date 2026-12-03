@@ -189,8 +189,7 @@ describe('GTFS Data Module - Unit Tests', () => {
             // Write malformed CSV to routes.txt (CSV parser is lenient and will parse this)
             fs.writeFileSync(path.join(testDataDir, 'routes.txt'), 'This is not valid CSV content\nwith random text');
             
-            // The CSV parser is lenient and won't throw, but will parse it as best it can
-            expect(() => gtfsData.loadGTFSData(testDataDir)).not.toThrow();
+            expect(() => gtfsData.loadGTFSData(testDataDir)).toThrow();
         });
         
         test('should handle CSV with only headers', () => {
@@ -207,9 +206,7 @@ describe('GTFS Data Module - Unit Tests', () => {
             // Write only headers (no data rows)
             fs.writeFileSync(path.join(testDataDir, 'stops.txt'), 'stop_id,stop_name,stop_lat,stop_lon');
             
-            // Should load successfully but with empty array for stops
-            expect(() => gtfsData.loadGTFSData(testDataDir)).not.toThrow();
-            expect(gtfsData.getStops().length).toBe(0);
+            expect(() => gtfsData.loadGTFSData(testDataDir)).toThrow();
         });
         
         test('should throw error when file is empty', () => {

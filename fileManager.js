@@ -439,36 +439,25 @@ async function replaceFiles(sourceDir, targetDir) {
                 console.log(`${Date(d)}: -I- Staged: ${fileName} (${(stats.size / 1024).toFixed(2)} KB)`);
             }
             
-            // Now perform atomic replacement by moving files from staging to target
-            // This is more atomic than direct copy as file moves are typically atomic operations
-            const replacedFiles = [];
-            for (const fileName of REQUIRED_GTFS_FILES) {
-                const stagingPath = path.join(stagingDir, fileName);
-                const targetPath = path.join(targetDir, fileName);
-                
-                // Use rename for atomic operation (works within same filesystem)
-                // If rename fails (cross-filesystem), fall back to copy + delete
-                try {
-                    fs.renameSync(stagingPath, targetPath);
-                } catch (renameError) {
-                    // Fallback: copy then delete
-                    fs.copyFileSync(stagingPath, targetPath);
-                    fs.unlinkSync(stagingPath);
-                }
-                
-                replacedFiles.push(fileName);
-                
-                const stats = fs.statSync(targetPath);
-                d = Date.now();
-                console.log(`${Date(d)}: -I- Replaced: ${fileName} (${(stats.size / 1024).toFixed(2)} KB)`);
+            // Swap the complete directory. Both directories are on the same
+            // filesystem, so the rename operations are atomic at directory level.
+            const replacedFiles = [...REQUIRED_GTFS_FILES];
+            const previousDir = path.join(path.dirname(targetDir), '.previous_' + Date.now());
+            if (fs.existsSync(targetDir)) {
+                fs.renameSync(targetDir, previousDir);
             }
-            
-            // Clean up staging directory
+
             try {
-                fs.rmdirSync(stagingDir);
-            } catch (cleanupError) {
-                d = Date.now();
-                console.log(`${Date(d)}: -W- Failed to remove staging directory: ${cleanupError.message}`);
+                fs.renameSync(stagingDir, targetDir);
+            } catch (swapError) {
+                if (fs.existsSync(previousDir)) {
+                    fs.renameSync(previousDir, targetDir);
+                }
+                throw swapError;
+            }
+
+            if (fs.existsSync(previousDir)) {
+                fs.rmSync(previousDir, { recursive: true, force: true });
             }
             
             d = Date.now();
@@ -489,7 +478,7 @@ async function replaceFiles(sourceDir, targetDir) {
                     }
                 }
                 fs.rmdirSync(stagingDir);
-            } catch (cleanupError) {
+            } catch {
                 // Ignore cleanup errors
             }
             
@@ -548,7 +537,8 @@ async function cleanup(tempDir, backupDir) {
         fs.rmdirSync(dirPath);
     };
     
-    // Clean up temp directory (downloads and extracted files)
+    // Clean up only updater-owned directories. Never scan the temp root:
+    // gtfs_directory may intentionally live inside temp_directory.
     try {
         if (fs.existsSync(tempDir)) {
             const downloadDir = path.join(tempDir, 'downloads');
@@ -577,31 +567,12 @@ async function cleanup(tempDir, backupDir) {
                 }
             }
             
-            // Clean up any extracted files in temp root
-            const tempFiles = fs.readdirSync(tempDir);
-            for (const file of tempFiles) {
-                // Skip the downloads and backup directories themselves
-                if (file === 'downloads' || file === 'backup') {
-                    continue;
-                }
-                
-                const filePath = path.join(tempDir, file);
-                try {
-                    const stat = fs.statSync(filePath);
-                    if (stat.isDirectory()) {
-                        deleteDirectory(filePath);
-                    } else {
-                        fs.unlinkSync(filePath);
-                    }
-                    cleanupResults.cleaned.push(filePath);
-                    
-                    d = Date.now();
-                    console.log(`${Date(d)}: -I- Deleted: ${filePath}`);
-                } catch (fileError) {
-                    cleanupResults.errors.push({ path: filePath, error: fileError.message });
-                    d = Date.now();
-                    console.log(`${Date(d)}: -W- Failed to delete ${filePath}: ${fileError.message}`);
-                }
+            const extractedDir = path.join(tempDir, 'extracted');
+            if (fs.existsSync(extractedDir)) {
+                deleteDirectory(extractedDir);
+                cleanupResults.cleaned.push(extractedDir);
+                d = Date.now();
+                console.log(`${Date(d)}: -I- Deleted: ${extractedDir}`);
             }
         }
     } catch (error) {
