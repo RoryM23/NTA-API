@@ -56,6 +56,19 @@ describe('GTFS Data Module - Unit Tests', () => {
             expect(gtfsData.findRouteById('R1')).toBe(previousRoute);
             expect(gtfsData.findStopTimesByTripId('T1')).toBe(previousStopTimes);
         });
+
+        test('should index every stop that shares a stop code', () => {
+            createValidGTFSFiles(testDataDir);
+            writeCSV(path.join(testDataDir, 'stops.txt'), [
+                { stop_id: 'S1', stop_name: 'Stop 1', stop_lat: '53.0', stop_lon: '-6.0', stop_code: '3922' },
+                { stop_id: 'S2', stop_name: 'Stop 2', stop_lat: '53.1', stop_lon: '-6.1', stop_code: '3922' }
+            ], ['stop_id', 'stop_name', 'stop_lat', 'stop_lon', 'stop_code']);
+            gtfsData.loadGTFSData(testDataDir);
+
+            expect(gtfsData.findStopsByCode('3922').map(stop => stop.stop_id))
+                .toEqual(['S1', 'S2']);
+            expect(gtfsData.findStopByCode('3922').stop_id).toBe('S1');
+        });
         
         test('should load correct number of records from each file', () => {
             // Create test files with known counts

@@ -10,6 +10,7 @@ const { enableFileLogging, flushFileLogging } = require('./logger');
 
 const REALTIME_URL = 'https://api.nationaltransport.ie/gtfsr/v2/gtfsr?format=json';
 const ARRIVAL_WINDOW_MS = 2 * 60 * 60 * 1000;
+const RECENT_PAST_GRACE_MS = 5 * 60 * 1000;
 let realtimeCache = { expiresAt: 0, data: null };
 
 function parseGtfsTime(value, baseDate = new Date()) {
@@ -50,8 +51,7 @@ async function fetchRealtimeFeed() {
 }
 
 function formatMinutes(minutes) {
-    if (minutes === 0) return 'now';
-    if (minutes < 0) return `${Math.abs(minutes)} min ago`;
+    if (minutes <= 0) return 'now';
     return `${minutes} min`;
 }
 
@@ -101,6 +101,8 @@ function getScheduledTimestamp(stopTime, now, event) {
 }
 
 function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
+    const stops = Array.isArray(stop) ? stop : [stop];
+    const stopIds = new Set(stops.map(item => String(item.stop_id)));
     const windowStart = new Date(now.getTime() - ARRIVAL_WINDOW_MS);
     const cutoff = new Date(now.getTime() + ARRIVAL_WINDOW_MS);
     const arrivalsByRoute = new Map();
@@ -109,6 +111,7 @@ function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
     diagnostics.timedStopUpdates = 0;
     diagnostics.predictionsInWindow = 0;
     diagnostics.upcomingPredictions = 0;
+    diagnostics.recentPastPredictions = 0;
     diagnostics.pastPredictionsReturned = 0;
     diagnostics.pastDepartures = [];
 
@@ -130,13 +133,15 @@ function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
             if (['SKIPPED', 'NO_DATA'].includes(stopUpdate.schedule_relationship)) continue;
 
             const stopTime = gtfsData.findStopTimesByTripId(tripId)
-                .find(item => matchesStopTime(item, tripId, stop, stopUpdate));
+                .find(item => stops.some(candidate =>
+                    matchesStopTime(item, tripId, candidate, stopUpdate)
+                ));
             const updateMatchesStop = stopUpdate.stop_id !== undefined &&
-                String(stopUpdate.stop_id) === String(stop.stop_id);
+                stopIds.has(String(stopUpdate.stop_id));
             const matchedStopTime = stopTime || (updateMatchesStop
                 ? {
                     trip_id: tripId,
-                    stop_id: stop.stop_id,
+                    stop_id: String(stopUpdate.stop_id),
                     stop_sequence: stopUpdate.stop_sequence,
                     stop_headsign: null
                 }
@@ -166,6 +171,8 @@ function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
                     realtimeTime: event.time == null ? null : event.time,
                     delaySeconds: event.delay == null ? null : event.delay
                 });
+                if (now.getTime() - departure.getTime() > RECENT_PAST_GRACE_MS) continue;
+                diagnostics.recentPastPredictions++;
             } else {
                 diagnostics.upcomingPredictions++;
             }
@@ -279,23 +286,25 @@ function createApp() {
 
     app.get('/stops/:code', async (req, res, next) => {
         try {
-            const stop = gtfsData.findStopByCode(req.params.code);
-            if (!stop) {
+            const stops = gtfsData.findStopsByCode(req.params.code);
+            if (stops.length === 0) {
                 return res.status(404).json({ message: 'Stop not found', code: req.params.code });
             }
 
             const realtime = await fetchRealtimeFeed();
             const now = new Date();
             const diagnostics = {};
-            const items = getRealtimeArrivals(stop, now, realtime.entity, diagnostics);
+            const items = getRealtimeArrivals(stops, now, realtime.entity, diagnostics);
             console.log(
                 `Stop ${req.params.code}: server time=${now.toISOString()}, ` +
+                `static stop IDs=[${stops.map(item => item.stop_id).join(', ')}], ` +
                 `realtime entities=${diagnostics.entities}, ` +
                 `matching stop updates=${diagnostics.matchedStopUpdates}, ` +
                 `timed updates=${diagnostics.timedStopUpdates}, ` +
                 `predictions within +/-2 hours=${diagnostics.predictionsInWindow}, ` +
                 `upcoming predictions within 2 hours=${diagnostics.upcomingPredictions}, ` +
-                `past predictions returned within 2 hours=${diagnostics.pastPredictionsReturned}, ` +
+                `recent past predictions within 5 minutes=${diagnostics.recentPastPredictions}, ` +
+                `past predictions returned=${diagnostics.pastPredictionsReturned}, ` +
                 `past predictions=[${diagnostics.pastDepartures.map(item =>
                     `${item.route}@${item.predictedAt} (${item.minutesFromNow} min; ` +
                     `scheduled=${item.scheduledTime || 'unknown'}, ` +
@@ -308,7 +317,7 @@ function createApp() {
 
             if (items.length === 0) {
                 return res.status(202).json({
-                    message: 'No upcoming realtime arrivals within 2 hours',
+                    message: 'No realtime arrivals within two hours of the current time',
                     stop_code: req.params.code
                 });
             }

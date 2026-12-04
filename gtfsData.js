@@ -221,11 +221,13 @@ function createIndexes(loadedRoutes, loadedStops, loadedTrips, loadedStopTimes) 
     const newRoutesByShortName = new Map(
         loadedRoutes.map(route => [String(route.route_short_name).toUpperCase(), route])
     );
-    const newStopsByCode = new Map(
-        loadedStops
-            .filter(stop => stop.stop_code)
-            .map(stop => [String(stop.stop_code).toUpperCase(), stop])
-    );
+    const newStopsByCode = new Map();
+    for (const stop of loadedStops) {
+        if (!stop.stop_code) continue;
+        const code = String(stop.stop_code).toUpperCase();
+        if (!newStopsByCode.has(code)) newStopsByCode.set(code, []);
+        newStopsByCode.get(code).push(stop);
+    }
     const newTripsById = new Map(loadedTrips.map(trip => [trip.trip_id, trip]));
     const newStopTimesByStopId = new Map();
     const newStopTimesByTripId = new Map();
@@ -257,7 +259,11 @@ function findRouteByShortName(shortName) {
 }
 
 function findStopByCode(code) {
-    return stopsByCode.get(String(code).toUpperCase()) || null;
+    return findStopsByCode(code)[0] || null;
+}
+
+function findStopsByCode(code) {
+    return stopsByCode.get(String(code).toUpperCase()) || [];
 }
 
 function findTripById(tripId) {
@@ -285,6 +291,7 @@ module.exports = {
     findRouteByShortName,
     findRouteById,
     findStopByCode,
+    findStopsByCode,
     findTripById,
     findStopTimesByStopId,
     findStopTimesByTripId
