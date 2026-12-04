@@ -215,13 +215,18 @@ gtfsUpdater.triggerUpdate();
 
 Application startup creates `logs/` if needed and appends logs to
 `logs/logs.txt`, while continuing to write them to stdout/stderr. Ensure the
-process has permission to write to the project directory. The log format is:
+process has permission to write to the project directory. All application logs
+use an ISO-8601 UTC timestamp and a consistent severity label:
 
 ```
-${Date}: -I- Information message
-${Date}: -W- Warning message
-${Date}: -E- Error message
+2026-12-04T12:00:00.000Z INFO Information message
+2026-12-04T12:00:00.000Z WARN Warning message
+2026-12-04T12:00:00.000Z ERROR Error message
 ```
+
+Legacy timestamps and `-I-`/`-W-`/`-E-` prefixes from existing modules are
+normalized by the logger. Multi-line details such as stack traces are indented
+under their log entry.
 
 ### Update Process Logs
 
