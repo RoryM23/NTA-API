@@ -358,7 +358,7 @@ describe('Realtime stop arrivals', () => {
         }
     });
 
-    test('returns upcoming realtime arrivals within two hours, one per route', () => {
+    test('returns the three soonest realtime arrivals, including repeated routes', () => {
         const now = new Date('2026-07-01T10:00:00.000Z');
         const departures = {
             T52: '10:02:00',
@@ -413,6 +413,7 @@ describe('Realtime stop arrivals', () => {
         const realtime = [
             ['T52', { stop_id: 'STOP1', departure: { time: eventTime(2) } }],
             ['C1A', { stop_id: 'STOP1', departure: { time: eventTime(3) } }],
+            ['C1A', { stop_id: 'STOP1', departure: { time: eventTime(3) } }],
             ['C1B', { stop_id: 'STOP1', departure: { time: eventTime(4) } }],
             ['C4', { stop_id: 'STOP1', departure: { time: eventTime(18) } }],
             ['WITHIN_LIMIT', { stop_id: 'STOP1', departure: { time: eventTime(119) } }],
@@ -430,11 +431,11 @@ describe('Realtime stop arrivals', () => {
             const diagnostics = {};
             const arrivals = getRealtimeArrivals({ stop_id: 'STOP1' }, now, realtime, diagnostics);
             expect(arrivals).toHaveLength(3);
-            expect(arrivals.map(arrival => arrival.route_name)).toEqual(['52', 'C1', 'C4']);
+            expect(arrivals.map(arrival => arrival.route_name)).toEqual(['52', 'C1', 'C1']);
             expect(arrivals.every(arrival => arrival.real_time)).toBe(true);
-            expect(arrivals.map(arrival => arrival.trip_id)).toEqual(['T52', 'C1A', 'C4']);
-            expect(diagnostics.predictionsInWindow).toBe(6);
-            expect(diagnostics.upcomingPredictions).toBe(5);
+            expect(arrivals.map(arrival => arrival.trip_id)).toEqual(['T52', 'C1A', 'C1B']);
+            expect(diagnostics.predictionsInWindow).toBe(7);
+            expect(diagnostics.upcomingPredictions).toBe(6);
             expect(diagnostics.pastDepartures).toEqual([{
                 route: 'P',
                 predictedAt: '2026-07-01T09:00:00.000Z',
@@ -444,8 +445,8 @@ describe('Realtime stop arrivals', () => {
                 delaySeconds: null
             }]);
             expect(diagnostics.pastPredictionsReturned).toBe(0);
-            expect(diagnostics.eligibleRoutes).toEqual(['52', 'C1', 'C4', 'L']);
-            expect(diagnostics.returnedRoutes).toEqual(['52', 'C1', 'C4']);
+            expect(diagnostics.eligibleRoutes).toEqual(['52', 'C1', 'C1', 'C4', 'L']);
+            expect(diagnostics.returnedRoutes).toEqual(['52', 'C1', 'C1']);
         } finally {
             tripLookup.mockRestore();
             routeLookup.mockRestore();

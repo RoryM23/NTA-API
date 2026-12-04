@@ -121,7 +121,7 @@ function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
     const stopIds = new Set(stops.map(item => String(item.stop_id)));
     const windowStart = new Date(now.getTime() - ARRIVAL_WINDOW_MS);
     const cutoff = new Date(now.getTime() + ARRIVAL_WINDOW_MS);
-    const arrivalsByRoute = new Map();
+    const arrivalsByTripInstance = new Map();
     diagnostics.entities = realtimeEntities.length;
     diagnostics.matchedStopUpdates = 0;
     diagnostics.timedStopUpdates = 0;
@@ -206,8 +206,6 @@ function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
                 diagnostics.upcomingPredictions++;
             }
 
-            const routeName = route.route_short_name;
-            const routeKey = String(routeName || routeId);
             const arrival = {
                 stopTime: matchedStopTime,
                 departure,
@@ -216,9 +214,11 @@ function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
                 routeId,
                 realTime: true
             };
-            const previous = arrivalsByRoute.get(routeKey);
+            const serviceDate = descriptor.start_date || now.toISOString().slice(0, 10).replace(/-/g, '');
+            const arrivalKey = `${tripId}:${serviceDate}`;
+            const previous = arrivalsByTripInstance.get(arrivalKey);
             if (!previous || departure < previous.departure) {
-                arrivalsByRoute.set(routeKey, arrival);
+                arrivalsByTripInstance.set(arrivalKey, arrival);
             }
         }
     }
@@ -258,7 +258,6 @@ function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
 
             const route = gtfsData.findRouteById(staticTrip.route_id);
             if (!route) continue;
-            const routeKey = String(route.route_short_name || staticTrip.route_id);
             const arrival = {
                 stopTime,
                 departure,
@@ -267,14 +266,16 @@ function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
                 routeId: staticTrip.route_id,
                 realTime: false
             };
-            const previous = arrivalsByRoute.get(routeKey);
+            const serviceDateKey = serviceDate.toISOString().slice(0, 10).replace(/-/g, '');
+            const arrivalKey = `${tripId}:${serviceDateKey}`;
+            const previous = arrivalsByTripInstance.get(arrivalKey);
             if (!previous || departure < previous.departure) {
-                arrivalsByRoute.set(routeKey, arrival);
+                arrivalsByTripInstance.set(arrivalKey, arrival);
             }
         }
     }
 
-    const orderedArrivals = [...arrivalsByRoute.values()]
+    const orderedArrivals = [...arrivalsByTripInstance.values()]
         .sort((a, b) => a.departure - b.departure);
     diagnostics.eligibleRoutes = orderedArrivals.map(item =>
         item.route.route_short_name || item.routeId
