@@ -133,15 +133,17 @@ describe('Realtime stop arrivals', () => {
         }
     });
 
-    test('includes realtime predictions up to five minutes past as now, but rejects older ones', () => {
+    test('returns past realtime predictions within two hours with an elapsed-time label', () => {
         const now = new Date('2026-07-01T10:00:00.000Z');
         const trips = {
             RECENT: { route_id: 'RRECENT', trip_headsign: 'Recent' },
-            STALE: { route_id: 'RSTALE', trip_headsign: 'Stale' }
+            PAST: { route_id: 'RPAST', trip_headsign: 'Past' },
+            OUTSIDE_WINDOW: { route_id: 'ROUTSIDE', trip_headsign: 'Outside window' }
         };
         const routes = {
             RRECENT: { route_short_name: 'R' },
-            RSTALE: { route_short_name: 'S' }
+            RPAST: { route_short_name: 'P' },
+            ROUTSIDE: { route_short_name: 'O' }
         };
         const tripLookup = jest.spyOn(gtfsData, 'findTripById')
             .mockImplementation(tripId => trips[tripId]);
@@ -170,21 +172,31 @@ describe('Realtime stop arrivals', () => {
                 },
                 {
                     trip_update: {
-                        trip: { trip_id: 'STALE' },
+                        trip: { trip_id: 'PAST' },
                         stop_time_update: [{
                             stop_id: 'STOP1',
-                            departure: { time: eventTime(-6) }
+                            departure: { time: eventTime(-16) }
+                        }]
+                    }
+                },
+                {
+                    trip_update: {
+                        trip: { trip_id: 'OUTSIDE_WINDOW' },
+                        stop_time_update: [{
+                            stop_id: 'STOP1',
+                            departure: { time: eventTime(-121) }
                         }]
                     }
                 }
             ], diagnostics);
 
-            expect(arrivals).toHaveLength(1);
-            expect(arrivals[0].route_name).toBe('R');
-            expect(arrivals[0].mins_to_departure).toBe('now');
+            expect(arrivals).toHaveLength(2);
+            expect(arrivals.map(arrival => arrival.route_name)).toEqual(['R', 'P']);
+            expect(arrivals.map(arrival => arrival.mins_to_departure))
+                .toEqual(['3 min ago', '16 min ago']);
             expect(diagnostics.upcomingPredictions).toBe(0);
-            expect(diagnostics.recentPastPredictions).toBe(1);
-            expect(diagnostics.returnedRoutes).toEqual(['R']);
+            expect(diagnostics.pastPredictionsReturned).toBe(2);
+            expect(diagnostics.returnedRoutes).toEqual(['R', 'P']);
         } finally {
             tripLookup.mockRestore();
             routeLookup.mockRestore();
@@ -277,7 +289,8 @@ describe('Realtime stop arrivals', () => {
                 realtimeTime: 1782896400,
                 delaySeconds: null
             }]);
-            expect(diagnostics.eligibleRoutes).toEqual(['52', 'C1', 'C4', 'L']);
+            expect(diagnostics.pastPredictionsReturned).toBe(0);
+            expect(diagnostics.eligibleRoutes).toEqual(['52', 'C1', 'C4', 'L', 'P']);
             expect(diagnostics.returnedRoutes).toEqual(['52', 'C1', 'C4']);
         } finally {
             tripLookup.mockRestore();

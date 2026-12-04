@@ -40,6 +40,22 @@ describe('GTFS Data Module - Unit Tests', () => {
             expect(gtfsData.getStopTimes().length).toBeGreaterThan(0);
             expect(gtfsData.getTrips().length).toBeGreaterThan(0);
         });
+
+        test('should preserve existing data and indexes when a replacement feed is invalid', () => {
+            createValidGTFSFiles(testDataDir);
+            gtfsData.loadGTFSData(testDataDir);
+            const previousRoutes = gtfsData.getRoutes();
+            const previousRoute = gtfsData.findRouteById('R1');
+            const previousStopTimes = gtfsData.findStopTimesByTripId('T1');
+
+            fs.writeFileSync(path.join(testDataDir, 'routes.txt'),
+                'route_id,route_short_name,route_long_name,route_type');
+
+            expect(() => gtfsData.loadGTFSData(testDataDir)).toThrow(/routes\.txt/);
+            expect(gtfsData.getRoutes()).toBe(previousRoutes);
+            expect(gtfsData.findRouteById('R1')).toBe(previousRoute);
+            expect(gtfsData.findStopTimesByTripId('T1')).toBe(previousStopTimes);
+        });
         
         test('should load correct number of records from each file', () => {
             // Create test files with known counts

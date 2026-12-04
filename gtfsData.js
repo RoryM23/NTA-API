@@ -80,15 +80,6 @@ function loadGTFSData(gtfsDirectory = './config/GTFS') {
     gtfsDirectory = resolveProjectPath(gtfsDirectory);
     const d = Date.now();
     
-    // Backup current state before attempting to load new data
-    // Use deep cloning to ensure backup is independent of original data
-    const backup = {
-        stop_times: JSON.parse(JSON.stringify(stop_times)),
-        routes: JSON.parse(JSON.stringify(routes)),
-        stops: JSON.parse(JSON.stringify(stops)),
-        planned_trips: JSON.parse(JSON.stringify(planned_trips))
-    };
-    
     try {
         console.log(`${Date(d)}: -I- Loading GTFS data from ${gtfsDirectory}`);
         
@@ -141,24 +132,23 @@ function loadGTFSData(gtfsDirectory = './config/GTFS') {
         }
 
         validateLoadedRecords(new_routes, new_stops, new_stop_times, new_planned_trips);
-        
-        // All files parsed successfully, now update the module-level variables
+
+        const indexes = createIndexes(new_routes, new_stops, new_planned_trips, new_stop_times);
+
         stop_times = new_stop_times;
         routes = new_routes;
         stops = new_stops;
         planned_trips = new_planned_trips;
-        rebuildIndexes();
+        routesById = indexes.routesById;
+        routesByShortName = indexes.routesByShortName;
+        stopsByCode = indexes.stopsByCode;
+        tripsById = indexes.tripsById;
+        stopTimesByStopId = indexes.stopTimesByStopId;
+        stopTimesByTripId = indexes.stopTimesByTripId;
         
         console.log(`${Date(d)}: -I- GTFS data loaded successfully`);
         
     } catch (error) {
-        // Restore previous state on failure
-        stop_times = backup.stop_times;
-        routes = backup.routes;
-        stops = backup.stops;
-        planned_trips = backup.planned_trips;
-        rebuildIndexes();
-        
         const errorMsg = `Failed to load GTFS data: ${error.message}`;
         console.error(`${Date(d)}: -E- ${errorMsg}`);
         throw error;
@@ -226,24 +216,40 @@ function validateLoadedRecords(newRoutes, newStops, newStopTimes, newTrips) {
 
 }
 
-function rebuildIndexes() {
-    routesById = new Map(routes.map(route => [route.route_id, route]));
-    routesByShortName = new Map(routes.map(route => [String(route.route_short_name).toUpperCase(), route]));
-    stopsByCode = new Map(stops.filter(stop => stop.stop_code).map(stop => [String(stop.stop_code).toUpperCase(), stop]));
-    tripsById = new Map(planned_trips.map(trip => [trip.trip_id, trip]));
-    stopTimesByStopId = new Map();
-    stopTimesByTripId = new Map();
-    for (const stopTime of stop_times) {
-        if (!stopTimesByStopId.has(stopTime.stop_id)) {
-            stopTimesByStopId.set(stopTime.stop_id, []);
-        }
-        stopTimesByStopId.get(stopTime.stop_id).push(stopTime);
+function createIndexes(loadedRoutes, loadedStops, loadedTrips, loadedStopTimes) {
+    const newRoutesById = new Map(loadedRoutes.map(route => [route.route_id, route]));
+    const newRoutesByShortName = new Map(
+        loadedRoutes.map(route => [String(route.route_short_name).toUpperCase(), route])
+    );
+    const newStopsByCode = new Map(
+        loadedStops
+            .filter(stop => stop.stop_code)
+            .map(stop => [String(stop.stop_code).toUpperCase(), stop])
+    );
+    const newTripsById = new Map(loadedTrips.map(trip => [trip.trip_id, trip]));
+    const newStopTimesByStopId = new Map();
+    const newStopTimesByTripId = new Map();
 
-        if (!stopTimesByTripId.has(stopTime.trip_id)) {
-            stopTimesByTripId.set(stopTime.trip_id, []);
+    for (const stopTime of loadedStopTimes) {
+        if (!newStopTimesByStopId.has(stopTime.stop_id)) {
+            newStopTimesByStopId.set(stopTime.stop_id, []);
         }
-        stopTimesByTripId.get(stopTime.trip_id).push(stopTime);
+        newStopTimesByStopId.get(stopTime.stop_id).push(stopTime);
+
+        if (!newStopTimesByTripId.has(stopTime.trip_id)) {
+            newStopTimesByTripId.set(stopTime.trip_id, []);
+        }
+        newStopTimesByTripId.get(stopTime.trip_id).push(stopTime);
     }
+
+    return {
+        routesById: newRoutesById,
+        routesByShortName: newRoutesByShortName,
+        stopsByCode: newStopsByCode,
+        tripsById: newTripsById,
+        stopTimesByStopId: newStopTimesByStopId,
+        stopTimesByTripId: newStopTimesByTripId
+    };
 }
 
 function findRouteByShortName(shortName) {

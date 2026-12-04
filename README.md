@@ -156,12 +156,12 @@ GET /stops/:code
 
 Returns information about a specific stop by its stop code.
 The response contains up to three arrivals within two hours, only when the
-realtime feed provides a timing update for that specific stop. Predictions up
-to five minutes past their predicted departure time are included and displayed
-as "now"; older past predictions are excluded. Duplicate arrivals on the same
-displayed route are collapsed, preferring upcoming trips. When three arrivals
-are returned, the fourth array entry is the current time as a plain `HH:MM`
-string for the device client.
+realtime feed provides a timing update for that specific stop. Past predictions
+within that window are included and labeled with elapsed time (for example,
+"16 min ago"); upcoming arrivals are listed first. Duplicate arrivals on the
+same displayed route are collapsed, preferring upcoming trips. When three
+arrivals are returned, the fourth array entry is the current time as a plain
+`HH:MM` string for the device client.
 
 **Example:**
 ```bash
