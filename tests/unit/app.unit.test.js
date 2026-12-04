@@ -2,6 +2,9 @@ const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+
+jest.mock('../../config/config.json', () => ({ api_key: 'test-api-key' }), { virtual: true });
+
 const gtfsData = require('../../gtfsData');
 const gtfsUpdater = require('../../gtfsUpdater');
 const configLoader = require('../../configLoader');
