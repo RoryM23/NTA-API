@@ -1,6 +1,7 @@
 const fetch = require('node-fetch');
 const fs = require('fs');
 const path = require('path');
+const { fileURLToPath } = require('url');
 
 /**
  * Download a zip file with retry logic and exponential backoff
@@ -36,7 +37,7 @@ async function downloadZip(url, config) {
             
             // Handle file:// URLs for testing (copy file directly instead of using fetch)
             if (url.startsWith('file://')) {
-                const sourceFilePath = url.replace('file://', '').replace(/^\/+/, '');
+                const sourceFilePath = fileURLToPath(url);
                 
                 if (!fs.existsSync(sourceFilePath)) {
                     throw new Error(`File not found: ${sourceFilePath}`);

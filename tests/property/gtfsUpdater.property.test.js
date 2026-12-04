@@ -7,6 +7,7 @@
 const fc = require('fast-check');
 const fs = require('fs');
 const path = require('path');
+const { pathToFileURL } = require('url');
 const AdmZip = require('adm-zip');
 const { performUpdate } = require('../../gtfsUpdater');
 const gtfsData = require('../../gtfsData');
@@ -94,7 +95,7 @@ describe('GTFS Updater Module - Property Tests', () => {
                         // Create configuration with the generated schedule interval
                         const config = {
                             enabled: true,
-                            url: 'file://' + zipPath,
+                            url: pathToFileURL(zipPath).href,
                             schedule_interval_hours: scheduleInterval,
                             retry_attempts: 3,
                             retry_delay_seconds: 1,
@@ -307,7 +308,7 @@ describe('GTFS Updater Module - Property Tests', () => {
                         // Create configuration
                         const config = {
                             enabled: true,
-                            url: 'file://' + zipPath, // Use file URL for testing
+                            url: pathToFileURL(zipPath).href,
                             schedule_interval_hours: scheduleInterval,
                             retry_attempts: 3,
                             retry_delay_seconds: 1,
@@ -757,7 +758,7 @@ describe('GTFS Updater Module - Property Tests', () => {
                         // Create configuration
                         const config = {
                             enabled: true,
-                            url: 'file://' + zipPath,
+                            url: pathToFileURL(zipPath).href,
                             schedule_interval_hours: 24,
                             retry_attempts: 3,
                             retry_delay_seconds: 1,

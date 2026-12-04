@@ -7,6 +7,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { pathToFileURL } = require('url');
 const { downloadZip } = require('../../downloadManager');
 const nock = require('nock');
 
@@ -30,6 +31,21 @@ describe('Download Manager - Unit Tests', () => {
     });
     
     describe('Successful download with mocked HTTP', () => {
+        test('copies a local file from a standards-compliant file URL', async () => {
+            const sourcePath = path.join(testTempDir, 'source.zip');
+            const sourceContent = Buffer.from('local zip content');
+            fs.writeFileSync(sourcePath, sourceContent);
+
+            const result = await downloadZip(pathToFileURL(sourcePath).href, {
+                retry_attempts: 0,
+                retry_delay_seconds: 1,
+                temp_directory: testTempDir
+            });
+
+            expect(result.success).toBe(true);
+            expect(fs.readFileSync(result.filePath)).toEqual(sourceContent);
+        });
+
         test('should successfully download a zip file', async () => {
             // Mock HTTP response
             const testUrl = 'https://example.com/test.zip';
