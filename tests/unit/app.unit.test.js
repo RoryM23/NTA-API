@@ -136,33 +136,119 @@ describe('Realtime stop arrivals', () => {
         }
     });
 
-    test('uses upcoming GTFS times for active realtime trips without a stop prediction', () => {
-        const now = new Date(2026, 6, 1, 10, 0, 0);
+    test('returns a recent due departure before later routes', () => {
+        const now = new Date('2026-12-04T11:34:39.401Z');
         const trips = {
-            ACTIVE: { route_id: 'R6', trip_headsign: 'Ringsend Road' },
-            CANCELED: { route_id: 'R7', trip_headsign: 'Cancelled' }
+            W6: { route_id: 'RW6', service_id: 'S1', trip_headsign: 'The Square' },
+            C4: { route_id: 'RC4', service_id: 'S1', trip_headsign: 'Ringsend Road' },
+            L59: { route_id: 'RL59', service_id: 'S1', trip_headsign: 'Hazelhatch Station' }
         };
         const routes = {
-            R6: { route_short_name: 'C6' },
-            R7: { route_short_name: 'C7' }
+            RW6: { route_short_name: 'W6' },
+            RC4: { route_short_name: 'C4' },
+            RL59: { route_short_name: 'L59' }
+        };
+        const stopTimes = {
+            W6: [{ trip_id: 'W6', stop_id: 'STOP1', stop_sequence: '1', departure_time: '11:29:00' }],
+            C4: [{ trip_id: 'C4', stop_id: 'STOP1', stop_sequence: '1' }],
+            L59: [{ trip_id: 'L59', stop_id: 'STOP1', stop_sequence: '1' }]
         };
         const tripLookup = jest.spyOn(gtfsData, 'findTripById')
             .mockImplementation(tripId => trips[tripId]);
         const routeLookup = jest.spyOn(gtfsData, 'findRouteById')
             .mockImplementation(routeId => routes[routeId]);
         const stopTimeLookup = jest.spyOn(gtfsData, 'findStopTimesByTripId')
-            .mockImplementation(tripId => [{
+            .mockImplementation(tripId => stopTimes[tripId]);
+        const serviceLookup = jest.spyOn(gtfsData, 'getActiveServiceIds').mockReturnValue(null);
+
+        try {
+            const arrivals = getRealtimeArrivals({ stop_id: 'STOP1' }, now, [
+                {
+                    trip_update: {
+                        trip: { trip_id: 'C4' },
+                        stop_time_update: [{
+                            stop_id: 'STOP1',
+                            departure: { time: Math.floor((now.getTime() + 18 * 60000) / 1000) }
+                        }]
+                    }
+                },
+                {
+                    trip_update: {
+                        trip: { trip_id: 'L59' },
+                        stop_time_update: [{
+                            stop_id: 'STOP1',
+                            departure: { time: Math.floor((now.getTime() + 27 * 60000) / 1000) }
+                        }]
+                    }
+                },
+                {
+                    trip_update: {
+                        trip: { trip_id: 'W6' },
+                        stop_time_update: [{
+                            stop_id: 'STOP1',
+                            departure: { delay: 68 }
+                        }]
+                    }
+                }
+            ]);
+
+            expect(arrivals.map(arrival => arrival.route_name)).toEqual(['W6', 'C4', 'L59']);
+            expect(arrivals.map(arrival => arrival.mins_to_departure))
+                .toEqual(['now', '17 min', '26 min']);
+        } finally {
+            tripLookup.mockRestore();
+            routeLookup.mockRestore();
+            stopTimeLookup.mockRestore();
+            serviceLookup.mockRestore();
+        }
+    });
+
+    test('uses only future GTFS times for services active on that date', () => {
+        const now = new Date(2026, 6, 1, 10, 0, 0);
+        const trips = {
+            ACTIVE: { route_id: 'R6', service_id: 'S1', trip_headsign: 'Ringsend Road' },
+            CANCELED: { route_id: 'R7', service_id: 'S1', trip_headsign: 'Cancelled' },
+            DUE: { route_id: 'R4', service_id: 'S1', trip_headsign: 'Ringsend Road' },
+            SKIPPED: { route_id: 'R9', service_id: 'S1', trip_headsign: 'Skipped' },
+            INACTIVE: { route_id: 'R8', service_id: 'S2', trip_headsign: 'Not running' }
+        };
+        const routes = {
+            R6: { route_short_name: 'C6' },
+            R7: { route_short_name: 'C7' },
+            R4: { route_short_name: 'C4' },
+            R9: { route_short_name: 'C9' },
+            R8: { route_short_name: 'C8' }
+        };
+        const tripLookup = jest.spyOn(gtfsData, 'findTripById')
+            .mockImplementation(tripId => trips[tripId]);
+        const routeLookup = jest.spyOn(gtfsData, 'findRouteById')
+            .mockImplementation(routeId => routes[routeId]);
+        const stopTimes = [
+            ...['ACTIVE', 'CANCELED', 'INACTIVE', 'SKIPPED'].map(tripId => ({
                 trip_id: tripId,
+                service_id: 'S1',
                 stop_id: 'STOP1',
                 stop_sequence: '1',
                 arrival_time: '10:15:00',
                 departure_time: '10:15:00'
-            }]);
+            })),
+            {
+                trip_id: 'DUE',
+                service_id: 'S1',
+                stop_id: 'STOP1',
+                stop_sequence: '1',
+                arrival_time: '09:59:45',
+                departure_time: '09:59:45'
+            }
+        ];
+        const stopTimeLookup = jest.spyOn(gtfsData, 'findStopTimesByStopId')
+            .mockReturnValue(stopTimes);
+        const serviceLookup = jest.spyOn(gtfsData, 'getActiveServiceIds')
+            .mockReturnValue(new Set(['S1']));
 
         try {
             const diagnostics = {};
             const arrivals = getRealtimeArrivals({ stop_id: 'STOP1' }, now, [
-                { trip_update: { trip: { trip_id: 'ACTIVE', start_date: '20260701' } } },
                 {
                     trip_update: {
                         trip: {
@@ -171,21 +257,33 @@ describe('Realtime stop arrivals', () => {
                             schedule_relationship: 'CANCELED'
                         }
                     }
+                },
+                {
+                    trip_update: {
+                        trip: { trip_id: 'SKIPPED', start_date: '20260701' },
+                        stop_time_update: [{
+                            stop_id: 'STOP1',
+                            schedule_relationship: 'SKIPPED'
+                        }]
+                    }
                 }
             ], diagnostics);
 
             expect(arrivals).toHaveLength(1);
+            expect(arrivals.map(arrival => arrival.route_name)).toEqual(['C6']);
             expect(arrivals[0]).toMatchObject({
-                route_name: 'C6',
                 departure_time: '10:15',
+                mins_to_departure: '15 min',
                 real_time: false
             });
             expect(diagnostics.scheduledFallbackPredictions).toBe(1);
-            expect(diagnostics.returnedRoutes).toEqual(['C6']);
+            expect(diagnostics.returnedArrivals.map(arrival => arrival.tripId))
+                .toEqual(['ACTIVE']);
         } finally {
             tripLookup.mockRestore();
             routeLookup.mockRestore();
             stopTimeLookup.mockRestore();
+            serviceLookup.mockRestore();
         }
     });
 

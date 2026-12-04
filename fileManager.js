@@ -5,6 +5,8 @@ const { forEachCsvRow } = require('./csvParser');
 
 // Required GTFS files
 const REQUIRED_GTFS_FILES = ['routes.txt', 'stops.txt', 'stop_times.txt', 'trips.txt'];
+const OPTIONAL_GTFS_FILES = ['calendar.txt', 'calendar_dates.txt'];
+const MANAGED_GTFS_FILES = [...REQUIRED_GTFS_FILES, ...OPTIONAL_GTFS_FILES];
 
 // Security limits for zip bomb protection
 const MAX_EXTRACTED_SIZE = 1000 * 1024 * 1024; // 500 MB
@@ -141,11 +143,21 @@ async function validateGTFSFiles(directory) {
         'routes.txt': ['route_id', 'route_short_name', 'route_long_name', 'route_type'],
         'stops.txt': ['stop_id', 'stop_name', 'stop_lat', 'stop_lon'],
         'stop_times.txt': ['trip_id', 'arrival_time', 'departure_time', 'stop_id', 'stop_sequence'],
-        'trips.txt': ['route_id', 'service_id', 'trip_id']
+        'trips.txt': ['route_id', 'service_id', 'trip_id'],
+        'calendar.txt': [
+            'service_id', 'monday', 'tuesday', 'wednesday', 'thursday',
+            'friday', 'saturday', 'sunday', 'start_date', 'end_date'
+        ],
+        'calendar_dates.txt': ['service_id', 'date', 'exception_type']
     };
     
-    // Check each required file
-    for (const fileName of REQUIRED_GTFS_FILES) {
+    const filesToValidate = [
+        ...REQUIRED_GTFS_FILES,
+        ...OPTIONAL_GTFS_FILES.filter(fileName =>
+            fs.existsSync(path.join(directory, fileName))
+        )
+    ];
+    for (const fileName of filesToValidate) {
         const filePath = path.join(directory, fileName);
         const fileResult = {
             present: false,
@@ -275,14 +287,17 @@ async function backupFiles(sourceDir, backupDir) {
             console.log(`${Date(d)}: -I- Created backup directory: ${backupDir}`);
         }
         
-        // Backup each required file
+        // Back up required and optional service-calendar files.
         const backedUpFiles = [];
-        for (const fileName of REQUIRED_GTFS_FILES) {
+        for (const fileName of MANAGED_GTFS_FILES) {
             const sourcePath = path.join(sourceDir, fileName);
             const backupPath = path.join(backupDir, fileName);
             
             // Check if source file exists
             if (!fs.existsSync(sourcePath)) {
+                if (OPTIONAL_GTFS_FILES.includes(fileName) && fs.existsSync(backupPath)) {
+                    fs.unlinkSync(backupPath);
+                }
                 d = Date.now();
                 console.log(`${Date(d)}: -W- Source file not found, skipping: ${fileName}`);
                 continue;
@@ -345,12 +360,18 @@ async function rollback(backupDir, targetDir) {
         
         // Restore each backed up file
         const restoredFiles = [];
-        for (const fileName of REQUIRED_GTFS_FILES) {
+        for (const fileName of MANAGED_GTFS_FILES) {
             const backupPath = path.join(backupDir, fileName);
             const targetPath = path.join(targetDir, fileName);
             
             // Check if backup file exists
             if (!fs.existsSync(backupPath)) {
+                if (OPTIONAL_GTFS_FILES.includes(fileName) && fs.existsSync(targetPath)) {
+                    fs.unlinkSync(targetPath);
+                    d = Date.now();
+                    console.log(`${Date(d)}: -I- Removed optional file absent from backup: ${fileName}`);
+                    continue;
+                }
                 d = Date.now();
                 console.log(`${Date(d)}: -W- Backup file not found, skipping: ${fileName}`);
                 continue;
@@ -425,13 +446,19 @@ async function replaceFiles(sourceDir, targetDir) {
         // Create temporary staging area for atomic replacement
         const stagingDir = path.join(path.dirname(targetDir), '.staging_' + Date.now());
         fs.mkdirSync(stagingDir, { recursive: true });
+        const filesToReplace = [
+            ...REQUIRED_GTFS_FILES,
+            ...OPTIONAL_GTFS_FILES.filter(fileName =>
+                fs.existsSync(path.join(sourceDir, fileName))
+            )
+        ];
         
         d = Date.now();
         console.log(`${Date(d)}: -I- Created staging directory: ${stagingDir}`);
         
         try {
             // Copy all files to staging area first
-            for (const fileName of REQUIRED_GTFS_FILES) {
+            for (const fileName of filesToReplace) {
                 const sourcePath = path.join(sourceDir, fileName);
                 const stagingPath = path.join(stagingDir, fileName);
                 
@@ -444,7 +471,7 @@ async function replaceFiles(sourceDir, targetDir) {
             
             // Swap the complete directory. Both directories are on the same
             // filesystem, so the rename operations are atomic at directory level.
-            const replacedFiles = [...REQUIRED_GTFS_FILES];
+            const replacedFiles = [...filesToReplace];
             const previousDir = path.join(path.dirname(targetDir), '.previous_' + Date.now());
             if (fs.existsSync(targetDir)) {
                 fs.renameSync(targetDir, previousDir);
@@ -474,7 +501,7 @@ async function replaceFiles(sourceDir, targetDir) {
         } catch (stagingError) {
             // Clean up staging directory on error
             try {
-                for (const fileName of REQUIRED_GTFS_FILES) {
+                for (const fileName of filesToReplace) {
                     const stagingPath = path.join(stagingDir, fileName);
                     if (fs.existsSync(stagingPath)) {
                         fs.unlinkSync(stagingPath);

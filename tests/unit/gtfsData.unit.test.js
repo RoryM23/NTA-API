@@ -70,6 +70,44 @@ describe('GTFS Data Module - Unit Tests', () => {
             expect(gtfsData.findStopByCode('3922').stop_id).toBe('S1');
         });
 
+        test('should apply weekly calendars and date exceptions when finding active services', () => {
+            createValidGTFSFiles(testDataDir);
+            writeCSV(path.join(testDataDir, 'calendar.txt'), [{
+                service_id: 'WEEKDAY',
+                monday: '1',
+                tuesday: '1',
+                wednesday: '1',
+                thursday: '1',
+                friday: '1',
+                saturday: '0',
+                sunday: '0',
+                start_date: '20260101',
+                end_date: '20261231'
+            }], [
+                'service_id', 'monday', 'tuesday', 'wednesday', 'thursday',
+                'friday', 'saturday', 'sunday', 'start_date', 'end_date'
+            ]);
+            writeCSV(path.join(testDataDir, 'calendar_dates.txt'), [
+                { service_id: 'WEEKDAY', date: '20260701', exception_type: '2' },
+                { service_id: 'SPECIAL', date: '20260701', exception_type: '1' }
+            ], ['service_id', 'date', 'exception_type']);
+            gtfsData.loadGTFSData(testDataDir);
+
+            const activeServices = gtfsData.getActiveServiceIds(new Date('2026-07-01T12:00:00.000Z'));
+            expect(activeServices.has('WEEKDAY')).toBe(false);
+            expect(activeServices.has('SPECIAL')).toBe(true);
+            expect(gtfsData.getActiveServiceIds(new Date('2026-07-02T12:00:00.000Z'))
+                .has('WEEKDAY')).toBe(true);
+        });
+
+        test('should report service calendars unavailable when optional files are absent', () => {
+            createValidGTFSFiles(testDataDir);
+            gtfsData.loadGTFSData(testDataDir);
+
+            expect(gtfsData.getActiveServiceIds(new Date('2026-07-01T12:00:00.000Z')))
+                .toBeNull();
+        });
+
         test('should load large stop_times without reading the whole file into one string', () => {
             createValidGTFSFiles(testDataDir);
             const stopTimeRow = 'T1,08:00:00,08:00:00,S1,1';

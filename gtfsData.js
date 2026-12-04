@@ -14,6 +14,8 @@ let stop_times = [];
 let routes = [];
 let stops = [];
 let planned_trips = [];
+let serviceCalendars = [];
+let serviceExceptions = [];
 let routesById = new Map();
 let routesByShortName = new Map();
 let stopsByCode = new Map();
@@ -43,11 +45,18 @@ function loadGTFSData(gtfsDirectory = './config/GTFS') {
             stop_times: 'stop_times.txt',
             routes: 'routes.txt',
             stops: 'stops.txt',
-            trips: 'trips.txt'
+            trips: 'trips.txt',
+            calendar: 'calendar.txt',
+            calendar_dates: 'calendar_dates.txt'
         };
         
         // Verify all files exist before loading
-        for (const [, filename] of Object.entries(files)) {
+        for (const filename of [
+            files.stop_times,
+            files.routes,
+            files.stops,
+            files.trips
+        ]) {
             const filePath = path.join(gtfsDirectory, filename);
             if (!fs.existsSync(filePath)) {
                 throw new Error(`Required GTFS file not found: ${filePath}`);
@@ -85,6 +94,12 @@ function loadGTFSData(gtfsDirectory = './config/GTFS') {
         } catch (error) {
             throw new Error(`Failed to parse trips.txt: ${error.message}`);
         }
+        const new_service_calendars = fs.existsSync(path.join(gtfsDirectory, files.calendar))
+            ? parseCsvFile(path.join(gtfsDirectory, files.calendar))
+            : [];
+        const new_service_exceptions = fs.existsSync(path.join(gtfsDirectory, files.calendar_dates))
+            ? parseCsvFile(path.join(gtfsDirectory, files.calendar_dates))
+            : [];
 
         validateLoadedRecords(new_routes, new_stops, new_stop_times, new_planned_trips);
 
@@ -94,6 +109,8 @@ function loadGTFSData(gtfsDirectory = './config/GTFS') {
         routes = new_routes;
         stops = new_stops;
         planned_trips = new_planned_trips;
+        serviceCalendars = new_service_calendars;
+        serviceExceptions = new_service_exceptions;
         routesById = indexes.routesById;
         routesByShortName = indexes.routesByShortName;
         stopsByCode = indexes.stopsByCode;
@@ -140,6 +157,41 @@ function getStopTimes() {
  */
 function getTrips() {
     return planned_trips;
+}
+
+function getActiveServiceIds(date) {
+    if (serviceCalendars.length === 0 && serviceExceptions.length === 0) return null;
+
+    const dateParts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Europe/Dublin',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        weekday: 'long'
+    }).formatToParts(date).reduce((parts, part) => {
+        if (part.type !== 'literal') parts[part.type] = part.value;
+        return parts;
+    }, {});
+    const dateKey = `${dateParts.year}${dateParts.month}${dateParts.day}`;
+    const activeServices = new Set();
+
+    for (const calendar of serviceCalendars) {
+        if (calendar.start_date > dateKey || calendar.end_date < dateKey) continue;
+        if (calendar[dateParts.weekday.toLowerCase()] === '1') {
+            activeServices.add(calendar.service_id);
+        }
+    }
+
+    for (const exception of serviceExceptions) {
+        if (exception.date !== dateKey) continue;
+        if (exception.exception_type === '1') {
+            activeServices.add(exception.service_id);
+        } else if (exception.exception_type === '2') {
+            activeServices.delete(exception.service_id);
+        }
+    }
+
+    return activeServices;
 }
 
 function validateLoadedRecords(newRoutes, newStops, newStopTimes, newTrips) {
@@ -243,6 +295,7 @@ module.exports = {
     getStops,
     getStopTimes,
     getTrips,
+    getActiveServiceIds,
     findRouteByShortName,
     findRouteById,
     findStopByCode,

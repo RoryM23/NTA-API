@@ -86,6 +86,8 @@ The application is configured via `config/config.json`. Here's the complete conf
 - **`gtfs_directory`** (string, default: `"./config/GTFS"`)
   - Directory where GTFS txt files are stored
   - Must contain: routes.txt, stops.txt, stop_times.txt, trips.txt
+  - `calendar.txt` and `calendar_dates.txt` are retained when present and used
+    to include only scheduled fallback trips that operate on the service date
 
 - **`temp_directory`** (string, default: `"./temp"`)
   - Directory for temporary files during updates
@@ -155,15 +157,16 @@ GET /stops/:code
 ```
 
 Returns information about a specific stop by its stop code.
-The response contains up to three arrivals within two hours, only when the
-realtime feed contains the trip. Stop-specific realtime predictions up to five
-minutes past their estimated departure are included and displayed as "now";
-older past predictions are excluded. If an active, non-cancelled realtime trip
-has no timed update for this stop, its upcoming GTFS stop time is used as a
-scheduled fallback (`real_time: false`). Duplicate arrivals on the same
-displayed route are collapsed, preferring upcoming trips. When three arrivals
-are returned, the fourth array entry is the current time as a plain `HH:MM`
-string for the device client.
+The response contains up to three arrivals within two hours. Stop-specific
+realtime predictions up to five minutes past their estimated departure are
+included and displayed as "now"; older past predictions are excluded. When a
+realtime prediction is missing, GTFS trips active on that service date are
+included as scheduled fallbacks (`real_time: false`) only if their scheduled
+departure has not passed. This requires `calendar.txt` or `calendar_dates.txt`
+from the GTFS feed. Duplicate arrivals on the same displayed route are
+collapsed to the earliest departure. When three arrivals are returned, the
+fourth array entry is the current time as a plain `HH:MM` string for the device
+client.
 
 **Example:**
 ```bash

@@ -100,18 +100,10 @@ function getScheduledTimestamp(stopTime, now, event) {
     )[0] || null;
 }
 
-function getNextScheduledTimestamp(stopTime, now) {
+function getScheduledTimestampForServiceDate(stopTime, serviceDate) {
     const scheduledTime = stopTime.departure_time || stopTime.arrival_time;
     if (!scheduledTime) return null;
-
-    return [-1, 0, 1]
-        .map(dayOffset => {
-            const serviceDate = new Date(now);
-            serviceDate.setDate(serviceDate.getDate() + dayOffset);
-            return parseGtfsTime(scheduledTime, serviceDate);
-        })
-        .filter(departure => departure && departure >= now)
-        .sort((a, b) => a - b)[0] || null;
+    return parseGtfsTime(scheduledTime, serviceDate);
 }
 
 function isTripForCurrentServiceDate(descriptor, now) {
@@ -138,30 +130,31 @@ function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
     diagnostics.recentPastPredictions = 0;
     diagnostics.pastPredictionsReturned = 0;
     diagnostics.scheduledFallbackPredictions = 0;
+    diagnostics.serviceCalendarAvailable = false;
     diagnostics.pastDepartures = [];
-    const activeTrips = new Map();
     const timedTripsAtStop = new Set();
+    const skippedTripsAtStop = new Set();
+    const canceledTrips = new Set();
 
     for (const entity of realtimeEntities) {
         const tripUpdate = entity && entity.trip_update;
         const descriptor = tripUpdate && tripUpdate.trip;
-        if (!descriptor || !descriptor.trip_id ||
-            ['CANCELED', 'DELETED'].includes(descriptor.schedule_relationship)) {
+        if (!descriptor || !descriptor.trip_id) {
             continue;
         }
 
         const tripId = descriptor.trip_id;
-        if (isTripForCurrentServiceDate(descriptor, now)) {
-            activeTrips.set(tripId, descriptor);
+        if (['CANCELED', 'DELETED'].includes(descriptor.schedule_relationship)) {
+            canceledTrips.add(tripId);
+            continue;
         }
+        if (!isTripForCurrentServiceDate(descriptor, now)) continue;
         const staticTrip = gtfsData.findTripById(tripId);
         const routeId = staticTrip ? staticTrip.route_id : descriptor.route_id;
         const route = routeId ? gtfsData.findRouteById(routeId) : null;
         if (!route) continue;
 
         for (const stopUpdate of tripUpdate.stop_time_update || []) {
-            if (['SKIPPED', 'NO_DATA'].includes(stopUpdate.schedule_relationship)) continue;
-
             const stopTime = gtfsData.findStopTimesByTripId(tripId)
                 .find(item => stops.some(candidate =>
                     matchesStopTime(item, tripId, candidate, stopUpdate)
@@ -177,6 +170,11 @@ function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
                 }
                 : null);
             if (!matchedStopTime) continue;
+            if (stopUpdate.schedule_relationship === 'SKIPPED') {
+                skippedTripsAtStop.add(tripId);
+                continue;
+            }
+            if (stopUpdate.schedule_relationship === 'NO_DATA') continue;
             diagnostics.matchedStopUpdates++;
 
             const departureEvent = stopUpdate.departure;
@@ -219,64 +217,74 @@ function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
                 realTime: true
             };
             const previous = arrivalsByRoute.get(routeKey);
-            const isUpcoming = departure >= now;
-            const previousIsUpcoming = previous && previous.departure >= now;
-            if (!previous ||
-                (isUpcoming && !previousIsUpcoming) ||
-                (isUpcoming === previousIsUpcoming &&
-                    (isUpcoming
-                        ? departure < previous.departure
-                        : departure > previous.departure))) {
+            if (!previous || departure < previous.departure) {
                 arrivalsByRoute.set(routeKey, arrival);
             }
         }
     }
 
-    for (const [tripId, descriptor] of activeTrips) {
-        if (timedTripsAtStop.has(tripId)) continue;
-        const staticTrip = gtfsData.findTripById(tripId);
-        const routeId = staticTrip ? staticTrip.route_id : descriptor.route_id;
-        const route = routeId ? gtfsData.findRouteById(routeId) : null;
-        if (!route) continue;
+    const stopTimes = new Map();
+    for (const candidate of stops) {
+        for (const stopTime of gtfsData.findStopTimesByStopId(candidate.stop_id)) {
+            stopTimes.set(`${stopTime.trip_id}:${stopTime.stop_sequence}`, stopTime);
+        }
+    }
 
-        const stopTime = gtfsData.findStopTimesByTripId(tripId).find(item =>
-            stops.some(candidate =>
-                String(item.stop_id) === String(candidate.stop_id)
-            )
-        );
-        if (!stopTime) continue;
+    for (const dayOffset of [-1, 0, 1]) {
+        const serviceDate = new Date(now);
+        serviceDate.setHours(0, 0, 0, 0);
+        serviceDate.setDate(serviceDate.getDate() + dayOffset);
+        const activeServiceIds = gtfsData.getActiveServiceIds(serviceDate);
+        if (activeServiceIds === null) continue;
+        diagnostics.serviceCalendarAvailable = true;
 
-        const departure = getNextScheduledTimestamp(stopTime, now);
-        if (!departure || departure > cutoff) continue;
-        diagnostics.scheduledFallbackPredictions++;
+        for (const stopTime of stopTimes.values()) {
+            const tripId = stopTime.trip_id;
+            if (timedTripsAtStop.has(tripId) ||
+                skippedTripsAtStop.has(tripId) ||
+                canceledTrips.has(tripId)) {
+                continue;
+            }
+            const staticTrip = gtfsData.findTripById(tripId);
+            if (!staticTrip || !activeServiceIds.has(staticTrip.service_id)) continue;
 
-        const routeKey = String(route.route_short_name || routeId);
-        const arrival = {
-            stopTime,
-            departure,
-            staticTrip,
-            route,
-            routeId,
-            realTime: false
-        };
-        const previous = arrivalsByRoute.get(routeKey);
-        if (!previous || departure < previous.departure) {
-            arrivalsByRoute.set(routeKey, arrival);
+            const departure = getScheduledTimestampForServiceDate(stopTime, serviceDate);
+            if (!departure ||
+                departure < now ||
+                departure > cutoff) {
+                continue;
+            }
+            diagnostics.scheduledFallbackPredictions++;
+
+            const route = gtfsData.findRouteById(staticTrip.route_id);
+            if (!route) continue;
+            const routeKey = String(route.route_short_name || staticTrip.route_id);
+            const arrival = {
+                stopTime,
+                departure,
+                staticTrip,
+                route,
+                routeId: staticTrip.route_id,
+                realTime: false
+            };
+            const previous = arrivalsByRoute.get(routeKey);
+            if (!previous || departure < previous.departure) {
+                arrivalsByRoute.set(routeKey, arrival);
+            }
         }
     }
 
     const orderedArrivals = [...arrivalsByRoute.values()]
-        .sort((a, b) => {
-            const aIsUpcoming = a.departure >= now;
-            const bIsUpcoming = b.departure >= now;
-            if (aIsUpcoming !== bIsUpcoming) return aIsUpcoming ? -1 : 1;
-            return aIsUpcoming
-                ? a.departure - b.departure
-                : b.departure - a.departure;
-        });
+        .sort((a, b) => a.departure - b.departure);
     diagnostics.eligibleRoutes = orderedArrivals.map(item =>
         item.route.route_short_name || item.routeId
     );
+    diagnostics.eligibleArrivals = orderedArrivals.map(item => ({
+        route: item.route.route_short_name || item.routeId,
+        tripId: item.stopTime.trip_id,
+        departure: item.departure.toISOString(),
+        realTime: item.realTime
+    }));
     const selectedArrivals = orderedArrivals.slice(0, 3);
     diagnostics.returnedRoutes = selectedArrivals.map(item =>
         item.route.route_short_name || item.routeId
@@ -284,6 +292,12 @@ function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
     diagnostics.pastPredictionsReturned = selectedArrivals.filter(item =>
         item.departure < now
     ).length;
+    diagnostics.returnedArrivals = selectedArrivals.map(item => ({
+        route: item.route.route_short_name || item.routeId,
+        tripId: item.stopTime.trip_id,
+        departure: item.departure.toISOString(),
+        realTime: item.realTime
+    }));
     return selectedArrivals.map(item => formatStopArrival(item, now));
 }
 
@@ -369,6 +383,7 @@ function createApp() {
                 `upcoming predictions within 2 hours=${diagnostics.upcomingPredictions}, ` +
                 `recent past predictions within 5 minutes=${diagnostics.recentPastPredictions}, ` +
                 `past predictions returned=${diagnostics.pastPredictionsReturned}, ` +
+                `service calendar available=${diagnostics.serviceCalendarAvailable}, ` +
                 `scheduled fallback predictions=${diagnostics.scheduledFallbackPredictions}, ` +
                 `past predictions=[${diagnostics.pastDepartures.map(item =>
                     `${item.route}@${item.predictedAt} (${item.minutesFromNow} min; ` +
@@ -376,8 +391,12 @@ function createApp() {
                     `realtimeTime=${item.realtimeTime == null ? 'none' : item.realtimeTime}, ` +
                     `delay=${item.delaySeconds == null ? 'none' : item.delaySeconds}s)`
                 ).join(', ')}], ` +
-                `eligible routes=[${diagnostics.eligibleRoutes.join(', ')}], ` +
-                `returned routes=[${diagnostics.returnedRoutes.join(', ')}]`
+                `eligible arrivals=[${diagnostics.eligibleArrivals.map(item =>
+                    `${item.route}@${item.departure}#${item.tripId}${item.realTime ? ':RT' : ':schedule'}`
+                ).join(', ')}], ` +
+                `returned arrivals=[${diagnostics.returnedArrivals.map(item =>
+                    `${item.route}@${item.departure}#${item.tripId}${item.realTime ? ':RT' : ':schedule'}`
+                ).join(', ')}]`
             );
 
             if (items.length === 0) {

@@ -190,6 +190,26 @@ describe('File Manager - Unit Tests', () => {
             expect(result.files['trips.txt'].valid).toBe(true);
         });
 
+        test('should validate optional GTFS service calendar files when present', async () => {
+            for (const fileName of ['routes.txt', 'stops.txt', 'stop_times.txt', 'trips.txt']) {
+                fs.writeFileSync(path.join(testSourceDir, fileName), createValidGTFSFile(fileName));
+            }
+            fs.writeFileSync(
+                path.join(testSourceDir, 'calendar.txt'),
+                'service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n' +
+                'WEEKDAY,1,1,1,1,1,0,0,20260101,20261231\n'
+            );
+            fs.writeFileSync(
+                path.join(testSourceDir, 'calendar_dates.txt'),
+                'service_id,date,exception_type\nSPECIAL,20261204,1\n'
+            );
+
+            const result = await validateGTFSFiles(testSourceDir);
+            expect(result.valid).toBe(true);
+            expect(result.files['calendar.txt'].valid).toBe(true);
+            expect(result.files['calendar_dates.txt'].valid).toBe(true);
+        });
+
         test('should validate large GTFS files without reading them into one string', async () => {
             fs.writeFileSync(path.join(testSourceDir, 'routes.txt'), createValidGTFSFile('routes.txt'));
             fs.writeFileSync(path.join(testSourceDir, 'stops.txt'), createValidGTFSFile('stops.txt'));
@@ -401,6 +421,24 @@ describe('File Manager - Unit Tests', () => {
             expect(result.success).toBe(false);
             expect(result.error).toBeDefined();
             expect(result.error.message).toContain('missing source files');
+        });
+
+        test('should replace and remove optional calendar files with each feed', async () => {
+            for (const fileName of ['routes.txt', 'stops.txt', 'stop_times.txt', 'trips.txt']) {
+                fs.writeFileSync(path.join(testSourceDir, fileName), createValidGTFSFile(fileName));
+            }
+            const calendarPath = path.join(testSourceDir, 'calendar.txt');
+            fs.writeFileSync(calendarPath, 'service_id,monday\nS1,1\n');
+
+            const firstResult = await replaceFiles(testSourceDir, testTargetDir);
+            expect(firstResult.success).toBe(true);
+            expect(firstResult.replacedFiles).toContain('calendar.txt');
+            expect(fs.existsSync(path.join(testTargetDir, 'calendar.txt'))).toBe(true);
+
+            fs.unlinkSync(calendarPath);
+            const nextResult = await replaceFiles(testSourceDir, testTargetDir);
+            expect(nextResult.success).toBe(true);
+            expect(fs.existsSync(path.join(testTargetDir, 'calendar.txt'))).toBe(false);
         });
         
         test('should create target directory if it does not exist', async () => {
