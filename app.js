@@ -10,6 +10,7 @@ const { enableFileLogging, flushFileLogging } = require('./logger');
 
 const REALTIME_URL = 'https://api.nationaltransport.ie/gtfsr/v2/gtfsr?format=json';
 const ARRIVAL_WINDOW_MS = 2 * 60 * 60 * 1000;
+const RECENT_PAST_GRACE_MS = 5 * 60 * 1000;
 let realtimeCache = { expiresAt: 0, data: null };
 
 function parseGtfsTime(value, baseDate = new Date()) {
@@ -50,7 +51,7 @@ async function fetchRealtimeFeed() {
 }
 
 function formatMinutes(minutes) {
-    if (minutes === 0) return 'now';
+    if (minutes <= 0) return 'now';
     return `${minutes} min`;
 }
 
@@ -108,6 +109,7 @@ function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
     diagnostics.timedStopUpdates = 0;
     diagnostics.predictionsInWindow = 0;
     diagnostics.upcomingPredictions = 0;
+    diagnostics.recentPastPredictions = 0;
     diagnostics.pastDepartures = [];
 
     for (const entity of realtimeEntities) {
@@ -164,9 +166,11 @@ function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
                     realtimeTime: event.time == null ? null : event.time,
                     delaySeconds: event.delay == null ? null : event.delay
                 });
-                continue;
+                if (now.getTime() - departure.getTime() > RECENT_PAST_GRACE_MS) continue;
+                diagnostics.recentPastPredictions++;
+            } else {
+                diagnostics.upcomingPredictions++;
             }
-            diagnostics.upcomingPredictions++;
 
             const routeName = route.route_short_name;
             const routeKey = String(routeName || routeId);
@@ -179,14 +183,28 @@ function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
                 realTime: true
             };
             const previous = arrivalsByRoute.get(routeKey);
-            if (!previous || departure < previous.departure) {
+            const isUpcoming = departure >= now;
+            const previousIsUpcoming = previous && previous.departure >= now;
+            if (!previous ||
+                (isUpcoming && !previousIsUpcoming) ||
+                (isUpcoming === previousIsUpcoming &&
+                    (isUpcoming
+                        ? departure < previous.departure
+                        : departure > previous.departure))) {
                 arrivalsByRoute.set(routeKey, arrival);
             }
         }
     }
 
     const orderedArrivals = [...arrivalsByRoute.values()]
-        .sort((a, b) => a.departure - b.departure);
+        .sort((a, b) => {
+            const aIsUpcoming = a.departure >= now;
+            const bIsUpcoming = b.departure >= now;
+            if (aIsUpcoming !== bIsUpcoming) return aIsUpcoming ? -1 : 1;
+            return aIsUpcoming
+                ? a.departure - b.departure
+                : b.departure - a.departure;
+        });
     diagnostics.eligibleRoutes = orderedArrivals.map(item =>
         item.route.route_short_name || item.routeId
     );
@@ -194,11 +212,11 @@ function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
     diagnostics.returnedRoutes = selectedArrivals.map(item =>
         item.route.route_short_name || item.routeId
     );
-    return selectedArrivals.map(formatStopArrival);
+    return selectedArrivals.map(item => formatStopArrival(item, now));
 }
 
-function formatStopArrival(item) {
-    const numericMinutes = Math.floor((item.departure - new Date()) / 60000);
+function formatStopArrival(item, now = new Date()) {
+    const numericMinutes = Math.floor((item.departure - now) / 60000);
 
     return {
         trip_id: item.stopTime.trip_id,
@@ -276,6 +294,7 @@ function createApp() {
                 `timed updates=${diagnostics.timedStopUpdates}, ` +
                 `predictions within +/-2 hours=${diagnostics.predictionsInWindow}, ` +
                 `upcoming predictions within 2 hours=${diagnostics.upcomingPredictions}, ` +
+                `recent past predictions within 5 minutes=${diagnostics.recentPastPredictions}, ` +
                 `past predictions=[${diagnostics.pastDepartures.map(item =>
                     `${item.route}@${item.predictedAt} (${item.minutesFromNow} min; ` +
                     `scheduled=${item.scheduledTime || 'unknown'}, ` +

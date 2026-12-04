@@ -133,6 +133,65 @@ describe('Realtime stop arrivals', () => {
         }
     });
 
+    test('includes realtime predictions up to five minutes past as now, but rejects older ones', () => {
+        const now = new Date('2026-07-01T10:00:00.000Z');
+        const trips = {
+            RECENT: { route_id: 'RRECENT', trip_headsign: 'Recent' },
+            STALE: { route_id: 'RSTALE', trip_headsign: 'Stale' }
+        };
+        const routes = {
+            RRECENT: { route_short_name: 'R' },
+            RSTALE: { route_short_name: 'S' }
+        };
+        const tripLookup = jest.spyOn(gtfsData, 'findTripById')
+            .mockImplementation(tripId => trips[tripId]);
+        const routeLookup = jest.spyOn(gtfsData, 'findRouteById')
+            .mockImplementation(routeId => routes[routeId]);
+        const stopTimeLookup = jest.spyOn(gtfsData, 'findStopTimesByTripId')
+            .mockImplementation(tripId => [{
+                trip_id: tripId,
+                stop_id: 'STOP1',
+                stop_sequence: '1',
+                departure_time: '10:00:00'
+            }]);
+        const eventTime = minutes => Math.floor((now.getTime() + minutes * 60000) / 1000);
+
+        try {
+            const diagnostics = {};
+            const arrivals = getRealtimeArrivals({ stop_id: 'STOP1' }, now, [
+                {
+                    trip_update: {
+                        trip: { trip_id: 'RECENT' },
+                        stop_time_update: [{
+                            stop_id: 'STOP1',
+                            departure: { time: eventTime(-3) }
+                        }]
+                    }
+                },
+                {
+                    trip_update: {
+                        trip: { trip_id: 'STALE' },
+                        stop_time_update: [{
+                            stop_id: 'STOP1',
+                            departure: { time: eventTime(-6) }
+                        }]
+                    }
+                }
+            ], diagnostics);
+
+            expect(arrivals).toHaveLength(1);
+            expect(arrivals[0].route_name).toBe('R');
+            expect(arrivals[0].mins_to_departure).toBe('now');
+            expect(diagnostics.upcomingPredictions).toBe(0);
+            expect(diagnostics.recentPastPredictions).toBe(1);
+            expect(diagnostics.returnedRoutes).toEqual(['R']);
+        } finally {
+            tripLookup.mockRestore();
+            routeLookup.mockRestore();
+            stopTimeLookup.mockRestore();
+        }
+    });
+
     test('returns upcoming realtime arrivals within two hours, one per route', () => {
         const now = new Date('2026-07-01T10:00:00.000Z');
         const departures = {
