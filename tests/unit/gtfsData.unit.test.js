@@ -69,6 +69,27 @@ describe('GTFS Data Module - Unit Tests', () => {
                 .toEqual(['S1', 'S2']);
             expect(gtfsData.findStopByCode('3922').stop_id).toBe('S1');
         });
+
+        test('should load large stop_times without reading the whole file into one string', () => {
+            createValidGTFSFiles(testDataDir);
+            const stopTimeRow = 'T1,08:00:00,08:00:00,S1,1';
+            fs.writeFileSync(
+                path.join(testDataDir, 'stop_times.txt'),
+                `trip_id,arrival_time,departure_time,stop_id,stop_sequence\n${
+                    new Array(40000).fill(stopTimeRow).join('\n')
+                }\n`
+            );
+            const readFileSpy = jest.spyOn(fs, 'readFileSync').mockImplementation(() => {
+                throw new Error('GTFS loading should stream file contents');
+            });
+
+            try {
+                gtfsData.loadGTFSData(testDataDir);
+                expect(gtfsData.getStopTimes()).toHaveLength(40000);
+            } finally {
+                readFileSpy.mockRestore();
+            }
+        });
         
         test('should load correct number of records from each file', () => {
             // Create test files with known counts
@@ -103,7 +124,7 @@ describe('GTFS Data Module - Unit Tests', () => {
         test('should parse CSV data correctly into objects', () => {
             const testData = {
                 routes: [
-                    { route_id: 'TEST_R1', agency_id: 'TEST_A1', route_short_name: '99', route_long_name: 'Test Route', route_type: '3' }
+                    { route_id: 'TEST_R1', agency_id: 'TEST_A1', route_short_name: '99', route_long_name: 'Test, "Route"', route_type: '3' }
                 ],
                 stops: [
                     { stop_id: 'TEST_S1', stop_name: 'Test Stop', stop_lat: '53.3498', stop_lon: '-6.2603' }
@@ -122,6 +143,7 @@ describe('GTFS Data Module - Unit Tests', () => {
             const routes = gtfsData.getRoutes();
             expect(routes[0].route_id).toBe('TEST_R1');
             expect(routes[0].route_short_name).toBe('99');
+            expect(routes[0].route_long_name).toBe('Test, "Route"');
             
             const stops = gtfsData.getStops();
             expect(stops[0].stop_id).toBe('TEST_S1');

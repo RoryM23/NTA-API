@@ -189,6 +189,30 @@ describe('File Manager - Unit Tests', () => {
             expect(result.files['trips.txt'].present).toBe(true);
             expect(result.files['trips.txt'].valid).toBe(true);
         });
+
+        test('should validate large GTFS files without reading them into one string', async () => {
+            fs.writeFileSync(path.join(testSourceDir, 'routes.txt'), createValidGTFSFile('routes.txt'));
+            fs.writeFileSync(path.join(testSourceDir, 'stops.txt'), createValidGTFSFile('stops.txt'));
+            fs.writeFileSync(path.join(testSourceDir, 'trips.txt'), createValidGTFSFile('trips.txt'));
+            const stopTimeRow = '1000,08:00:00,08:00:00,100,1';
+            fs.writeFileSync(
+                path.join(testSourceDir, 'stop_times.txt'),
+                `trip_id,arrival_time,departure_time,stop_id,stop_sequence\n${
+                    new Array(40000).fill(stopTimeRow).join('\n')
+                }\n`
+            );
+            const readFileSpy = jest.spyOn(fs, 'readFileSync').mockImplementation(() => {
+                throw new Error('Validation should stream file contents');
+            });
+
+            try {
+                const result = await validateGTFSFiles(testSourceDir);
+                expect(result.valid).toBe(true);
+                expect(result.files['stop_times.txt'].valid).toBe(true);
+            } finally {
+                readFileSpy.mockRestore();
+            }
+        });
         
         test('should fail validation when a required file is missing', async () => {
             // Create only 3 out of 4 files

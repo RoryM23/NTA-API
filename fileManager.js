@@ -1,6 +1,7 @@
 const AdmZip = require('adm-zip');
 const fs = require('fs');
 const path = require('path');
+const { forEachCsvRow } = require('./csvParser');
 
 // Required GTFS files
 const REQUIRED_GTFS_FILES = ['routes.txt', 'stops.txt', 'stop_times.txt', 'trips.txt'];
@@ -165,11 +166,20 @@ async function validateGTFSFiles(directory) {
         fileResult.present = true;
         
         try {
-            // Read file content
-            const content = fs.readFileSync(filePath, 'utf8');
-            
-            // Check if file is empty
-            if (content.trim().length === 0) {
+            let headers = null;
+            let dataRows = 0;
+            let hasContent = false;
+
+            forEachCsvRow(filePath, fields => {
+                if (fields.some(field => field.trim().length > 0)) hasContent = true;
+                if (headers === null) {
+                    headers = fields.map(header => header.trim().toLowerCase());
+                } else if (fields.some(field => field.trim().length > 0)) {
+                    dataRows++;
+                }
+            });
+
+            if (!hasContent) {
                 fileResult.error = 'File is empty';
                 validationResult.files[fileName] = fileResult;
                 validationResult.valid = false;
@@ -179,9 +189,7 @@ async function validateGTFSFiles(directory) {
                 continue;
             }
             
-            // Parse CSV headers (first line)
-            const lines = content.split('\n');
-            if (lines.length === 0) {
+            if (headers === null) {
                 fileResult.error = 'File has no content';
                 validationResult.files[fileName] = fileResult;
                 validationResult.valid = false;
@@ -190,10 +198,7 @@ async function validateGTFSFiles(directory) {
                 console.log(`${Date(d)}: -E- Validation failed: ${fileName} has no content`);
                 continue;
             }
-            
-            const headerLine = lines[0].trim();
-            const headers = headerLine.split(',').map(h => h.trim().toLowerCase());
-            
+
             // Check for required headers
             const required = requiredHeaders[fileName];
             const missingHeaders = [];
@@ -214,9 +219,7 @@ async function validateGTFSFiles(directory) {
                 continue;
             }
             
-            // Check if file has data rows (at least one row beyond header)
-            const dataRows = lines.slice(1).filter(line => line.trim().length > 0);
-            if (dataRows.length === 0) {
+            if (dataRows === 0) {
                 fileResult.error = 'File has no data rows';
                 validationResult.files[fileName] = fileResult;
                 validationResult.valid = false;

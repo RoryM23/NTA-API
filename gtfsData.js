@@ -7,6 +7,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { parseCsvFile } = require('./csvParser');
 
 // In-memory data structures
 let stop_times = [];
@@ -19,52 +20,6 @@ let stopsByCode = new Map();
 let tripsById = new Map();
 let stopTimesByStopId = new Map();
 let stopTimesByTripId = new Map();
-
-function parseCsvFile(filePath) {
-    const content = fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
-    const rows = [];
-    let row = [];
-    let value = '';
-    let inQuotes = false;
-
-    for (let index = 0; index < content.length; index++) {
-        const character = content[index];
-        if (character === '"') {
-            if (inQuotes && content[index + 1] === '"') {
-                value += '"';
-                index++;
-            } else {
-                inQuotes = !inQuotes;
-            }
-        } else if (character === ',' && !inQuotes) {
-            row.push(value);
-            value = '';
-        } else if ((character === '\n' || character === '\r') && !inQuotes) {
-            if (character === '\r' && content[index + 1] === '\n') index++;
-            row.push(value);
-            value = '';
-            if (row.some(field => field.length > 0)) rows.push(row);
-            row = [];
-        } else {
-            value += character;
-        }
-    }
-
-    if (value.length > 0 || row.length > 0) {
-        row.push(value);
-        if (row.some(field => field.length > 0)) rows.push(row);
-    }
-
-    if (rows.length === 0) return [];
-    const headers = rows[0].map(header => header.trim());
-    return rows.slice(1).map(fields => {
-        const record = {};
-        headers.forEach((header, index) => {
-            record[header] = fields[index] === undefined ? '' : fields[index].trim();
-        });
-        return record;
-    });
-}
 
 /**
  * Load or reload GTFS data from files
