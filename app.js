@@ -100,6 +100,30 @@ function getScheduledTimestamp(stopTime, now, event) {
     )[0] || null;
 }
 
+function getNextScheduledTimestamp(stopTime, now) {
+    const scheduledTime = stopTime.departure_time || stopTime.arrival_time;
+    if (!scheduledTime) return null;
+
+    return [-1, 0, 1]
+        .map(dayOffset => {
+            const serviceDate = new Date(now);
+            serviceDate.setDate(serviceDate.getDate() + dayOffset);
+            return parseGtfsTime(scheduledTime, serviceDate);
+        })
+        .filter(departure => departure && departure >= now)
+        .sort((a, b) => a - b)[0] || null;
+}
+
+function isTripForCurrentServiceDate(descriptor, now) {
+    if (!descriptor.start_date) return true;
+    const serviceDate = [
+        now.getFullYear(),
+        String(now.getMonth() + 1).padStart(2, '0'),
+        String(now.getDate()).padStart(2, '0')
+    ].join('');
+    return descriptor.start_date === serviceDate;
+}
+
 function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
     const stops = Array.isArray(stop) ? stop : [stop];
     const stopIds = new Set(stops.map(item => String(item.stop_id)));
@@ -113,7 +137,10 @@ function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
     diagnostics.upcomingPredictions = 0;
     diagnostics.recentPastPredictions = 0;
     diagnostics.pastPredictionsReturned = 0;
+    diagnostics.scheduledFallbackPredictions = 0;
     diagnostics.pastDepartures = [];
+    const activeTrips = new Map();
+    const timedTripsAtStop = new Set();
 
     for (const entity of realtimeEntities) {
         const tripUpdate = entity && entity.trip_update;
@@ -124,6 +151,9 @@ function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
         }
 
         const tripId = descriptor.trip_id;
+        if (isTripForCurrentServiceDate(descriptor, now)) {
+            activeTrips.set(tripId, descriptor);
+        }
         const staticTrip = gtfsData.findTripById(tripId);
         const routeId = staticTrip ? staticTrip.route_id : descriptor.route_id;
         const route = routeId ? gtfsData.findRouteById(routeId) : null;
@@ -157,6 +187,7 @@ function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
                 : arrivalEvent;
             if (!event || (event.time == null && event.delay == null)) continue;
             diagnostics.timedStopUpdates++;
+            timedTripsAtStop.add(tripId);
 
             const departure = getScheduledTimestamp(matchedStopTime, now, event);
             if (!departure || departure < windowStart || departure > cutoff) continue;
@@ -198,6 +229,39 @@ function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
                         : departure > previous.departure))) {
                 arrivalsByRoute.set(routeKey, arrival);
             }
+        }
+    }
+
+    for (const [tripId, descriptor] of activeTrips) {
+        if (timedTripsAtStop.has(tripId)) continue;
+        const staticTrip = gtfsData.findTripById(tripId);
+        const routeId = staticTrip ? staticTrip.route_id : descriptor.route_id;
+        const route = routeId ? gtfsData.findRouteById(routeId) : null;
+        if (!route) continue;
+
+        const stopTime = gtfsData.findStopTimesByTripId(tripId).find(item =>
+            stops.some(candidate =>
+                String(item.stop_id) === String(candidate.stop_id)
+            )
+        );
+        if (!stopTime) continue;
+
+        const departure = getNextScheduledTimestamp(stopTime, now);
+        if (!departure || departure > cutoff) continue;
+        diagnostics.scheduledFallbackPredictions++;
+
+        const routeKey = String(route.route_short_name || routeId);
+        const arrival = {
+            stopTime,
+            departure,
+            staticTrip,
+            route,
+            routeId,
+            realTime: false
+        };
+        const previous = arrivalsByRoute.get(routeKey);
+        if (!previous || departure < previous.departure) {
+            arrivalsByRoute.set(routeKey, arrival);
         }
     }
 
@@ -305,6 +369,7 @@ function createApp() {
                 `upcoming predictions within 2 hours=${diagnostics.upcomingPredictions}, ` +
                 `recent past predictions within 5 minutes=${diagnostics.recentPastPredictions}, ` +
                 `past predictions returned=${diagnostics.pastPredictionsReturned}, ` +
+                `scheduled fallback predictions=${diagnostics.scheduledFallbackPredictions}, ` +
                 `past predictions=[${diagnostics.pastDepartures.map(item =>
                     `${item.route}@${item.predictedAt} (${item.minutesFromNow} min; ` +
                     `scheduled=${item.scheduledTime || 'unknown'}, ` +

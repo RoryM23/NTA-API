@@ -234,7 +234,7 @@ async function validateGTFSFiles(directory) {
             validationResult.files[fileName] = fileResult;
             
             d = Date.now();
-            console.log(`${Date(d)}: -I- Validation passed: ${fileName} (${dataRows.length} data rows)`);
+            console.log(`${Date(d)}: -I- Validation passed: ${fileName} (${dataRows} data rows)`);
             
         } catch (error) {
             fileResult.error = `Error reading or parsing file: ${error.message}`;

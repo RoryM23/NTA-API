@@ -156,12 +156,14 @@ GET /stops/:code
 
 Returns information about a specific stop by its stop code.
 The response contains up to three arrivals within two hours, only when the
-realtime feed provides a timing update for that specific stop. Realtime
-predictions up to five minutes past their estimated departure are included and
-displayed as "now"; older past predictions are excluded. Duplicate arrivals on
-the same displayed route are collapsed, preferring upcoming trips. When three
-arrivals are returned, the fourth array entry is the current time as a plain
-`HH:MM` string for the device client.
+realtime feed contains the trip. Stop-specific realtime predictions up to five
+minutes past their estimated departure are included and displayed as "now";
+older past predictions are excluded. If an active, non-cancelled realtime trip
+has no timed update for this stop, its upcoming GTFS stop time is used as a
+scheduled fallback (`real_time: false`). Duplicate arrivals on the same
+displayed route are collapsed, preferring upcoming trips. When three arrivals
+are returned, the fourth array entry is the current time as a plain `HH:MM`
+string for the device client.
 
 **Example:**
 ```bash

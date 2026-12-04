@@ -136,6 +136,59 @@ describe('Realtime stop arrivals', () => {
         }
     });
 
+    test('uses upcoming GTFS times for active realtime trips without a stop prediction', () => {
+        const now = new Date(2026, 6, 1, 10, 0, 0);
+        const trips = {
+            ACTIVE: { route_id: 'R6', trip_headsign: 'Ringsend Road' },
+            CANCELED: { route_id: 'R7', trip_headsign: 'Cancelled' }
+        };
+        const routes = {
+            R6: { route_short_name: 'C6' },
+            R7: { route_short_name: 'C7' }
+        };
+        const tripLookup = jest.spyOn(gtfsData, 'findTripById')
+            .mockImplementation(tripId => trips[tripId]);
+        const routeLookup = jest.spyOn(gtfsData, 'findRouteById')
+            .mockImplementation(routeId => routes[routeId]);
+        const stopTimeLookup = jest.spyOn(gtfsData, 'findStopTimesByTripId')
+            .mockImplementation(tripId => [{
+                trip_id: tripId,
+                stop_id: 'STOP1',
+                stop_sequence: '1',
+                arrival_time: '10:15:00',
+                departure_time: '10:15:00'
+            }]);
+
+        try {
+            const diagnostics = {};
+            const arrivals = getRealtimeArrivals({ stop_id: 'STOP1' }, now, [
+                { trip_update: { trip: { trip_id: 'ACTIVE', start_date: '20260701' } } },
+                {
+                    trip_update: {
+                        trip: {
+                            trip_id: 'CANCELED',
+                            start_date: '20260701',
+                            schedule_relationship: 'CANCELED'
+                        }
+                    }
+                }
+            ], diagnostics);
+
+            expect(arrivals).toHaveLength(1);
+            expect(arrivals[0]).toMatchObject({
+                route_name: 'C6',
+                departure_time: '10:15',
+                real_time: false
+            });
+            expect(diagnostics.scheduledFallbackPredictions).toBe(1);
+            expect(diagnostics.returnedRoutes).toEqual(['C6']);
+        } finally {
+            tripLookup.mockRestore();
+            routeLookup.mockRestore();
+            stopTimeLookup.mockRestore();
+        }
+    });
+
     test('includes recent past realtime predictions as now and rejects stale ones', () => {
         const now = new Date('2026-07-01T10:00:00.000Z');
         const trips = {
