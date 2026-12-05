@@ -1,5 +1,4 @@
 const express = require('express');
-const fetch = require('node-fetch');
 const path = require('path');
 const { api_key } = require('./config/config.json');
 const gtfsData = require('./gtfsData');
@@ -8,10 +7,19 @@ const configLoader = require('./configLoader');
 const { validateGTFSFiles } = require('./fileManager');
 const { enableFileLogging, flushFileLogging } = require('./logger');
 const storageManager = require('./storageManager');
+const { createRealtimeFeed } = require('./realtimeFeed');
 
 const REALTIME_URL = 'https://api.nationaltransport.ie/gtfsr/v2/gtfsr?format=json';
 const ARRIVAL_WINDOW_MS = 2 * 60 * 60 * 1000;
-let realtimeCache = { expiresAt: 0, data: null };
+const realtimeFeed = createRealtimeFeed({
+    url: REALTIME_URL,
+    apiKey: api_key,
+    statePath: path.join(storageManager.INDEX_CACHE_ROOT, 'realtime-cooldown.json')
+});
+
+async function fetchRealtimeFeed() {
+    return (await realtimeFeed.getFeed()).data;
+}
 
 function parseGtfsTime(value, baseDate = new Date()) {
     const match = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(String(value || '').trim());
@@ -23,31 +31,6 @@ function parseGtfsTime(value, baseDate = new Date()) {
     date.setMinutes(Number(match[2]));
     date.setHours(Number(match[1]));
     return date;
-}
-
-async function fetchRealtimeFeed() {
-    const now = Date.now();
-    if (realtimeCache.data && realtimeCache.expiresAt > now) {
-        return realtimeCache.data;
-    }
-
-    const response = await fetch(REALTIME_URL, {
-        method: 'GET',
-        headers: { 'x-api-key': api_key },
-        timeout: 30000
-    });
-
-    if (!response.ok) {
-        throw new Error(`National Transport API returned HTTP ${response.status}`);
-    }
-
-    const data = await response.json();
-    if (!Array.isArray(data.entity)) {
-        throw new Error('National Transport API returned an invalid GTFS-RT payload');
-    }
-
-    realtimeCache = { expiresAt: now + 10000, data };
-    return data;
 }
 
 function formatMinutes(minutes) {
@@ -313,7 +296,7 @@ function formatStopArrival(item, now = new Date()) {
     };
 }
 
-function createApp() {
+function createApp({ feed = realtimeFeed } = {}) {
     const app = express();
     app.disable('x-powered-by');
     app.use(express.json({ limit: '100kb' }));
@@ -332,8 +315,9 @@ function createApp() {
                 return res.status(404).json({ message: 'Route not found', route: req.params.route });
             }
 
-            const realtime = await fetchRealtimeFeed();
-            const trips = realtime.entity
+            const realtime = await feed.getFeed();
+            setRealtimeHeaders(res, realtime);
+            const trips = realtime.data.entity
                 .map(entity => entity.trip_update)
                 .filter(tripUpdate =>
                     tripUpdate &&
@@ -359,10 +343,11 @@ function createApp() {
                 return res.status(404).json({ message: 'Stop not found', code: req.params.code });
             }
 
-            const realtime = await fetchRealtimeFeed();
+            const realtime = await feed.getFeed();
+            setRealtimeHeaders(res, realtime);
             const now = new Date();
             const diagnostics = {};
-            const items = getRealtimeArrivals(stops, now, realtime.entity, diagnostics);
+            const items = getRealtimeArrivals(stops, now, realtime.data.entity, diagnostics);
             console.log(
                 `Stop ${req.params.code}: server time=${now.toISOString()}, ` +
                 `static stop IDs=[${stops.map(item => item.stop_id).join(', ')}], ` +
@@ -406,6 +391,7 @@ function createApp() {
 
     app.use((error, req, res, _next) => {
         console.error(`${new Date().toISOString()}: -E- ${req.method} ${req.originalUrl}: ${error.message}`);
+        if (error.retryAfter) res.set('Retry-After', String(error.retryAfter));
         res.status(error.status || 502).json({
             message: 'Upstream transit service unavailable',
             error: error.message
@@ -413,6 +399,15 @@ function createApp() {
     });
 
     return app;
+}
+
+function setRealtimeHeaders(res, feed) {
+    res.set({
+        'X-Realtime-Fetched-At': new Date(feed.fetchedAt).toISOString(),
+        'X-Realtime-Age': String(feed.ageSeconds),
+        'X-Realtime-Stale': String(feed.stale),
+        'Cache-Control': 'no-store'
+    });
 }
 
 async function loadLocalGTFSIfValid(gtfsDirectory) {

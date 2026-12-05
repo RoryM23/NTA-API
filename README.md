@@ -177,6 +177,31 @@ run.bat
 
 ## API Endpoints
 
+The stop and trip endpoints share one on-demand NTA realtime feed. Concurrent
+requests share a refresh, and upstream attempts are spaced at least 65 seconds
+apart. The cooldown is saved to `temp/realtime-cooldown.json` across process
+restarts; the feed itself is held in memory. An NTA 429 extends the cooldown
+according to its `Retry-After` header when present. Do not delete the cooldown
+file or use the same token from another process or service: either can cause
+requests to exceed the NTA's per-token limit.
+
+Successful responses (including 202 responses) include:
+
+- `X-Realtime-Fetched-At`: UTC time when the feed was received.
+- `X-Realtime-Age`: seconds since it was received.
+- `X-Realtime-Stale`: `true` if the latest refresh failed or the feed is at
+  least 65 seconds old; `false` otherwise.
+
+The age measures time since receipt, not the age of the predictions at the
+source. After a refresh fails, the last feed can still be used for up to five
+minutes after receipt. When no usable feed is available, the API returns 503;
+where a cooldown is active it includes a `Retry-After` header. Following a
+restart, the in-memory feed is empty and requests can receive 503 until the
+saved cooldown expires. If the cooldown file cannot be read or written, the
+app reports the error and does not start a new upstream request.
+If saving an extended 429 cooldown fails, it remains enforced in memory, but
+cannot be guaranteed after a restart; the failure is logged.
+
 ### Get Trips for a Route
 
 ```

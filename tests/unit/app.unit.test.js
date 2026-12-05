@@ -19,6 +19,7 @@ const configLoader = require('../../configLoader');
 const storageManager = require('../../storageManager');
 const { cleanupIndexRoot } = require('../helpers/indexCache');
 const { createApp, getRealtimeArrivals, startServer } = require('../../app');
+const { createRealtimeFeed } = require('../../realtimeFeed');
 
 afterAll(() => cleanupIndexRoot(gtfsData, storageManager.INDEX_CACHE_ROOT));
 
@@ -33,6 +34,7 @@ function request(server, requestPath) {
             response.on('end', () => {
                 resolve({
                     status: response.statusCode,
+                    headers: response.headers,
                     body: body ? JSON.parse(body) : null
                 });
             });
@@ -84,6 +86,52 @@ describe('Express API', () => {
         expect(result.status).toBe(404);
         expect(result.body.message).toBe('Stop not found');
     });
+
+    test('shares one concurrent upstream request between stop and trip endpoints and exposes stale status', async () => {
+        let clock = Date.parse('2026-12-05T12:00:00Z');
+        const upstream = jest.fn()
+            .mockImplementationOnce(async () => ({
+                ok: true, status: 200, json: async () => ({ entity: [] })
+            }))
+            .mockImplementationOnce(async () => ({
+                ok: false, status: 429, headers: { get: () => '400' }
+            }));
+        const feed = createRealtimeFeed({
+            url: 'https://example.test/feed', apiKey: 'test',
+            statePath: path.join(storageManager.INDEX_CACHE_ROOT, 'shared-endpoints-cooldown.json'),
+            request: upstream, now: () => clock
+        });
+        gtfsData.findRouteByShortName.mockReturnValue({ route_id: 'R1' });
+        gtfsData.findStopsByCode.mockReturnValue([{ stop_id: 'S1', stop_name: 'Stop' }]);
+        const stopTimes = jest.spyOn(gtfsData, 'findStopTimesByStopId').mockReturnValue([]);
+        const services = jest.spyOn(gtfsData, 'getActiveServiceIds').mockReturnValue(null);
+        const warning = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        const appServer = createApp({ feed }).listen(0, '127.0.0.1');
+        try {
+            await new Promise(resolve => appServer.once('listening', resolve));
+            const [stop, trip] = await Promise.all([request(appServer, '/stops/1'), request(appServer, '/trips/1')]);
+            expect(upstream).toHaveBeenCalledTimes(1);
+            expect(stop.status).toBe(202);
+            expect(trip.status).toBe(202);
+            expect(stop.headers['x-realtime-stale']).toBe('false');
+            expect(trip.headers['x-realtime-fetched-at']).toBe('2026-12-05T12:00:00.000Z');
+            clock += 65000;
+            const stale = await request(appServer, '/trips/1');
+            expect(stale.headers['x-realtime-stale']).toBe('true');
+            expect(stale.headers['x-realtime-age']).toBe('65');
+            clock += 235001;
+            const unavailable = await request(appServer, '/stops/1');
+            expect(unavailable.status).toBe(503);
+            expect(unavailable.headers['retry-after']).toBeDefined();
+        } finally {
+            await new Promise(resolve => appServer.close(resolve));
+            gtfsData.findRouteByShortName.mockReturnValue(null);
+            gtfsData.findStopsByCode.mockReturnValue([]);
+            stopTimes.mockRestore();
+            services.mockRestore();
+            warning.mockRestore();
+        }
+    });
 });
 
 describe('Realtime stop arrivals', () => {
@@ -131,7 +179,12 @@ describe('Realtime stop arrivals', () => {
             .get('/gtfsr/v2/gtfsr')
             .query({ format: 'json' })
             .reply(200, { entity: predictions });
-        const server = isolatedCreateApp().listen(0, '127.0.0.1');
+        const feed = createRealtimeFeed({
+            url: 'https://api.nationaltransport.ie/gtfsr/v2/gtfsr?format=json',
+            apiKey: 'test-api-key',
+            statePath: path.join(storageManager.INDEX_CACHE_ROOT, 'arrivals-cooldown.json')
+        });
+        const server = isolatedCreateApp({ feed }).listen(0, '127.0.0.1');
 
         try {
             await new Promise(resolve => server.once('listening', resolve));
@@ -174,7 +227,12 @@ describe('Realtime stop arrivals', () => {
             .get('/gtfsr/v2/gtfsr')
             .query({ format: 'json' })
             .reply(200, { entity: [] });
-        const server = isolatedCreateApp().listen(0, '127.0.0.1');
+        const feed = createRealtimeFeed({
+            url: 'https://api.nationaltransport.ie/gtfsr/v2/gtfsr?format=json',
+            apiKey: 'test-api-key',
+            statePath: path.join(storageManager.INDEX_CACHE_ROOT, 'no-arrivals-cooldown.json')
+        });
+        const server = isolatedCreateApp({ feed }).listen(0, '127.0.0.1');
 
         try {
             await new Promise(resolve => server.once('listening', resolve));
