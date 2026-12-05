@@ -71,6 +71,33 @@ describe('Download Manager - Unit Tests', () => {
             const savedContent = fs.readFileSync(result.filePath);
             expect(savedContent.equals(testContent)).toBe(true);
         });
+
+        test('preserves the previous download and removes partial data on a write failure', async () => {
+            const downloadDir = path.join(testTempDir, 'downloads');
+            fs.mkdirSync(downloadDir);
+            const existingPath = path.join(downloadDir, 'GTFS_Realtime.zip');
+            fs.writeFileSync(existingPath, 'previous archive');
+            nock('https://example.com').get('/broken.zip').reply(200, 'new archive');
+            const createWriteStream = fs.createWriteStream;
+            const writeSpy = jest.spyOn(fs, 'createWriteStream').mockImplementation((...args) => {
+                const stream = createWriteStream(...args);
+                stream._write = (_chunk, _encoding, callback) => callback(new Error('disk write failed'));
+                return stream;
+            });
+
+            try {
+                const result = await downloadZip('https://example.com/broken.zip', {
+                    retry_attempts: 0,
+                    retry_delay_seconds: 1,
+                    temp_directory: testTempDir
+                });
+                expect(result.success).toBe(false);
+                expect(fs.readFileSync(existingPath, 'utf8')).toBe('previous archive');
+                expect(fs.readdirSync(downloadDir)).toEqual(['GTFS_Realtime.zip']);
+            } finally {
+                writeSpy.mockRestore();
+            }
+        });
         
         test('should save file to correct location', async () => {
             const testUrl = 'https://example.com/data.zip';

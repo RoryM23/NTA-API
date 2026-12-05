@@ -1,7 +1,12 @@
-const AdmZip = require('adm-zip');
+const yauzl = require('yauzl');
+const crc32 = require('crc-32');
 const fs = require('fs');
 const path = require('path');
+const { pipeline, Transform } = require('stream');
+const { once } = require('events');
+const { promisify } = require('util');
 const { forEachCsvRow } = require('./csvParser');
+const pipelineAsync = promisify(pipeline);
 
 // Required GTFS files
 const REQUIRED_GTFS_FILES = ['routes.txt', 'stops.txt', 'stop_times.txt', 'trips.txt'];
@@ -9,17 +14,19 @@ const OPTIONAL_GTFS_FILES = ['calendar.txt', 'calendar_dates.txt'];
 const MANAGED_GTFS_FILES = [...REQUIRED_GTFS_FILES, ...OPTIONAL_GTFS_FILES];
 
 // Security limits for zip bomb protection
-const MAX_EXTRACTED_SIZE = 1000 * 1024 * 1024; // 500 MB
+const MAX_EXTRACTED_SIZE = 1000 * 1024 * 1024;
 const MAX_FILE_COUNT = 1000;
 
 /**
  * Extract zip file to temporary directory with security checks
  * @param {string} zipPath - Path to the zip file
  * @param {string} extractPath - Directory to extract files to
+ * @param {string[]} [allowedFiles] - Optional list of files to extract
  * @returns {Promise<object>} Result object with success status and optional error
  */
-async function extractZip(zipPath, extractPath) {
+async function extractZip(zipPath, extractPath, allowedFiles) {
     let d = Date.now();
+    let zip;
     
     try {
         console.log(`${Date(d)}: -I- Starting zip extraction from ${zipPath} to ${extractPath}`);
@@ -31,9 +38,26 @@ async function extractZip(zipPath, extractPath) {
             console.log(`${Date(d)}: -I- Created extraction directory: ${extractPath}`);
         }
         
-        // Load the zip file
-        const zip = new AdmZip(zipPath);
-        const zipEntries = zip.getEntries();
+        zip = await new Promise((resolve, reject) => {
+            yauzl.open(zipPath, { lazyEntries: true, autoClose: false }, (error, opened) => {
+                if (error) reject(error);
+                else resolve(opened);
+            });
+        });
+        const zipEntries = await new Promise((resolve, reject) => {
+            const entries = [];
+            zip.on('error', reject);
+            zip.on('entry', entry => {
+                entries.push(entry);
+                if (entries.length > MAX_FILE_COUNT) {
+                    reject(new Error(`Zip file contains too many files, maximum allowed is ${MAX_FILE_COUNT}`));
+                } else {
+                    zip.readEntry();
+                }
+            });
+            zip.on('end', () => resolve(entries));
+            zip.readEntry();
+        });
         
         d = Date.now();
         console.log(`${Date(d)}: -I- Zip file contains ${zipEntries.length} entries`);
@@ -46,7 +70,7 @@ async function extractZip(zipPath, extractPath) {
         // Security check: total uncompressed size (zip bomb protection)
         let totalSize = 0;
         for (const entry of zipEntries) {
-            totalSize += entry.header.size;
+            totalSize += entry.uncompressedSize;
         }
         
         if (totalSize > MAX_EXTRACTED_SIZE) {
@@ -62,11 +86,11 @@ async function extractZip(zipPath, extractPath) {
         let extractedCount = 0;
         for (const entry of zipEntries) {
             // Skip directories
-            if (entry.isDirectory) {
+            if (entry.fileName.endsWith('/')) {
                 continue;
             }
             
-            const entryName = entry.entryName;
+            const entryName = entry.fileName;
             
             // Only extract .txt files
             if (!entryName.toLowerCase().endsWith('.txt')) {
@@ -74,12 +98,13 @@ async function extractZip(zipPath, extractPath) {
             }
             
             // Security check: prevent path traversal attacks
-            const fileName = path.basename(entryName);
+            const fileName = path.posix.basename(entryName);
             if (fileName !== entryName && entryName.includes('..')) {
                 d = Date.now();
                 console.log(`${Date(d)}: -W- Skipping potentially malicious file path: ${entryName}`);
                 continue;
             }
+            if (allowedFiles && !allowedFiles.includes(fileName)) continue;
             
             // Extract to target directory
             const targetPath = path.join(extractPath, fileName);
@@ -94,11 +119,40 @@ async function extractZip(zipPath, extractPath) {
             }
             
             // Extract the file
-            fs.writeFileSync(targetPath, entry.getData());
+            const output = fs.createWriteStream(targetPath);
+            await once(output, 'open');
+            let checksum = 0;
+            const verifyChecksum = new Transform({
+                transform(chunk, encoding, callback) {
+                    checksum = crc32.buf(chunk, checksum);
+                    callback(null, chunk);
+                },
+                flush(callback) {
+                    if ((checksum >>> 0) !== entry.crc32) {
+                        callback(new Error(`CRC32 checksum failed for ${entryName}`));
+                    } else {
+                        callback();
+                    }
+                }
+            });
+            try {
+                const input = await new Promise((resolve, reject) => {
+                    zip.openReadStream(entry, (error, stream) => {
+                        if (error) reject(error);
+                        else resolve(stream);
+                    });
+                });
+                await pipelineAsync(input, verifyChecksum, output);
+            } finally {
+                if (!output.closed) {
+                    output.destroy();
+                    await once(output, 'close');
+                }
+            }
             extractedCount++;
             
             d = Date.now();
-            console.log(`${Date(d)}: -I- Extracted: ${fileName} (${(entry.header.size / 1024).toFixed(2)} KB)`);
+            console.log(`${Date(d)}: -I- Extracted: ${fileName} (${(entry.uncompressedSize / 1024).toFixed(2)} KB)`);
         }
         
         d = Date.now();
@@ -120,6 +174,8 @@ async function extractZip(zipPath, extractPath) {
             success: false,
             error: error
         };
+    } finally {
+        if (zip) zip.close();
     }
 }
 

@@ -327,12 +327,7 @@ function createApp() {
     app.get('/health', (req, res) => {
         res.json({
             status: 'ok',
-            gtfs: {
-                routes: gtfsData.getRoutes().length,
-                stops: gtfsData.getStops().length,
-                stop_times: gtfsData.getStopTimes().length,
-                trips: gtfsData.getTrips().length
-            }
+            gtfs: gtfsData.getRecordCounts()
         });
     });
 

@@ -348,7 +348,7 @@ describe('GTFS Updater Module - Property Tests', () => {
                             'Step 3/7: Validating GTFS files',
                             'Step 4/7: Backing up current GTFS files',
                             'Step 5/7: Replacing GTFS files',
-                            'Step 6/7: Reloading GTFS data into memory',
+                            'Step 6/7: Reloading GTFS data and stop-time index',
                             'Step 7/7: Cleaning up temporary files'
                         ];
                         

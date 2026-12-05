@@ -2,6 +2,11 @@ const fetch = require('node-fetch');
 const fs = require('fs');
 const path = require('path');
 const { fileURLToPath } = require('url');
+const { pipeline } = require('stream');
+const { once } = require('events');
+const { promisify } = require('util');
+const { clearTimeout } = require('timers');
+const pipelineAsync = promisify(pipeline);
 
 /**
  * Download a zip file with retry logic and exponential backoff
@@ -28,6 +33,7 @@ async function downloadZip(url, config) {
     }
     
     const filePath = path.join(downloadDir, 'GTFS_Realtime.zip');
+    const partialPath = `${filePath}.${process.pid}.part`;
     let lastError = null;
     
     // Try download with retries
@@ -43,14 +49,12 @@ async function downloadZip(url, config) {
                     throw new Error(`File not found: ${sourceFilePath}`);
                 }
                 
-                const buffer = fs.readFileSync(sourceFilePath);
-                const fileSizeKB = (buffer.length / 1024).toFixed(2);
+                fs.copyFileSync(sourceFilePath, partialPath);
+                const fileSizeKB = (fs.statSync(partialPath).size / 1024).toFixed(2);
+                fs.renameSync(partialPath, filePath);
                 
                 d = Date.now();
                 console.log(`${Date(d)}: -I- Downloaded ${fileSizeKB} KB from local file`);
-                
-                // Write to file
-                fs.writeFileSync(filePath, buffer);
                 
                 d = Date.now();
                 console.log(`${Date(d)}: -I- Download completed successfully, saved to ${filePath}`);
@@ -70,15 +74,25 @@ async function downloadZip(url, config) {
                 throw new Error(`HTTP error! status: ${response.status}`);
             }
             
-            // Get the file buffer
-            const buffer = await response.buffer();
-            const fileSizeKB = (buffer.length / 1024).toFixed(2);
+            const output = fs.createWriteStream(partialPath);
+            await once(output, 'open');
+            const bodyTimeout = setTimeout(() => {
+                response.body.destroy(new Error('Response body download timed out after 30000ms'));
+            }, 30000);
+            try {
+                await pipelineAsync(response.body, output);
+            } finally {
+                clearTimeout(bodyTimeout);
+                if (!output.closed) {
+                    output.destroy();
+                    await once(output, 'close');
+                }
+            }
+            const fileSizeKB = (fs.statSync(partialPath).size / 1024).toFixed(2);
+            fs.renameSync(partialPath, filePath);
             
             d = Date.now();
             console.log(`${Date(d)}: -I- Downloaded ${fileSizeKB} KB`);
-            
-            // Write to file
-            fs.writeFileSync(filePath, buffer);
             
             d = Date.now();
             console.log(`${Date(d)}: -I- Download completed successfully, saved to ${filePath}`);
@@ -91,6 +105,11 @@ async function downloadZip(url, config) {
         } catch (error) {
             lastError = error;
             d = Date.now();
+            try {
+                if (fs.existsSync(partialPath)) fs.unlinkSync(partialPath);
+            } catch (cleanupError) {
+                console.error(`${Date(d)}: -E- Failed to remove partial download: ${cleanupError.message}`);
+            }
             
             // Categorize error type for better logging
             let errorType = 'Unknown error';

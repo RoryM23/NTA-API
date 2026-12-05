@@ -54,7 +54,21 @@ describe('GTFS Data Module - Unit Tests', () => {
             expect(() => gtfsData.loadGTFSData(testDataDir)).toThrow(/routes\.txt/);
             expect(gtfsData.getRoutes()).toBe(previousRoutes);
             expect(gtfsData.findRouteById('R1')).toBe(previousRoute);
-            expect(gtfsData.findStopTimesByTripId('T1')).toBe(previousStopTimes);
+            expect(gtfsData.findStopTimesByTripId('T1')).toEqual(previousStopTimes);
+        });
+
+        test('preserves the previous stop-time index when indexing replacement data fails', () => {
+            createValidGTFSFiles(testDataDir);
+            gtfsData.loadGTFSData(testDataDir);
+            const previousStopTimes = gtfsData.findStopTimesByTripId('T1');
+            const previousCounts = gtfsData.getRecordCounts();
+            fs.writeFileSync(path.join(testDataDir, 'stop_times.txt'),
+                'trip_id,arrival_time,departure_time,stop_id,stop_sequence\nT2,09:00:00,09:00:00,,1\n');
+
+            expect(() => gtfsData.loadGTFSData(testDataDir)).toThrow(/stop_times\.txt/);
+            expect(gtfsData.findStopTimesByTripId('T1')).toEqual(previousStopTimes);
+            expect(gtfsData.findStopTimesByTripId('T2')).toEqual([]);
+            expect(gtfsData.getRecordCounts()).toEqual(previousCounts);
         });
 
         test('should index every stop that shares a stop code', () => {
@@ -123,7 +137,8 @@ describe('GTFS Data Module - Unit Tests', () => {
 
             try {
                 gtfsData.loadGTFSData(testDataDir);
-                expect(gtfsData.getStopTimes()).toHaveLength(40000);
+                expect(gtfsData.getRecordCounts().stop_times).toBe(40000);
+                expect(gtfsData.findStopTimesByStopId('S1')).toHaveLength(40000);
             } finally {
                 readFileSpy.mockRestore();
             }

@@ -98,6 +98,36 @@ describe('File Manager - Unit Tests', () => {
             expect(fs.existsSync(path.join(testExtractDir, 'readme.md'))).toBe(false);
             expect(fs.existsSync(path.join(testExtractDir, 'data.json'))).toBe(false);
         });
+
+        test('extracts only selected GTFS files when an allowlist is supplied', async () => {
+            const zip = new AdmZip();
+            zip.addFile('routes.txt', Buffer.from('route data'));
+            zip.addFile('shapes.txt', Buffer.alloc(1024 * 1024, 'x'));
+            const zipPath = path.join(testTempDir, 'selected.zip');
+            zip.writeZip(zipPath);
+
+            const result = await extractZip(zipPath, testExtractDir, ['routes.txt']);
+
+            expect(result.success).toBe(true);
+            expect(result.extractedCount).toBe(1);
+            expect(fs.readFileSync(path.join(testExtractDir, 'routes.txt'), 'utf8')).toBe('route data');
+            expect(fs.existsSync(path.join(testExtractDir, 'shapes.txt'))).toBe(false);
+        });
+
+        test('rejects an entry with an incorrect checksum', async () => {
+            const zip = new AdmZip();
+            zip.addFile('routes.txt', Buffer.from('route data'));
+            const data = zip.toBuffer();
+            const centralDirectory = data.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+            data.writeUInt32LE((data.readUInt32LE(centralDirectory + 16) ^ 1) >>> 0, centralDirectory + 16);
+            const zipPath = path.join(testTempDir, 'bad-crc.zip');
+            fs.writeFileSync(zipPath, data);
+
+            const result = await extractZip(zipPath, testExtractDir);
+
+            expect(result.success).toBe(false);
+            expect(result.error.message).toMatch(/CRC32/);
+        });
         
         test('should handle empty zip file', async () => {
             const zip = new AdmZip();

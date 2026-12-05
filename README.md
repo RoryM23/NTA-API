@@ -12,8 +12,10 @@ A Node.js Express API that serves real-time transit information from Transport f
 
 ## Prerequisites
 
-- Node.js (v14 or higher recommended)
+- Node.js (v14.21.1 or higher; Node.js 20 or newer recommended)
 - npm (comes with Node.js)
+- A supported prebuilt `better-sqlite3` binary, or a C++ build toolchain and Python
+  for compiling it during installation (including on some Raspberry Pi systems).
 
 ## Installation
 
@@ -114,6 +116,16 @@ At startup, the service validates and loads the local GTFS feed first. If it is
 missing or invalid and GTFS auto-updates are enabled, it downloads and loads a
 fresh feed before opening the API port. If the download fails, valid local data
 is used as a fallback; without any usable feed, startup stops with an error.
+
+Downloads and ZIP entries are streamed, and updates extract only the GTFS files
+the app uses. Stop times are indexed in a disk-backed SQLite cache under the
+project's `temp` directory; other GTFS datasets remain in memory. Allow enough
+free disk space for the downloaded archive, extracted files, backup and both the
+old and new indexes during an update. The index is rebuilt on startup and removed
+on a normal shutdown; an unclean termination can leave `gtfs-index-<pid>-*`
+directories in `temp`. Remove only those belonging to stopped processes. Code calling
+`getStopTimes()` still loads all stop times into memory; use indexed lookups or
+`getRecordCounts()` instead.
 
 On Linux, start through the project script so it changes to the project directory
 before loading `config/GTFS`:

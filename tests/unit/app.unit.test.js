@@ -38,6 +38,9 @@ describe('Express API', () => {
             jest.spyOn(gtfsData, 'getStops').mockReturnValue([{ stop_id: 'S1' }]),
             jest.spyOn(gtfsData, 'getStopTimes').mockReturnValue([{ trip_id: 'T1' }]),
             jest.spyOn(gtfsData, 'getTrips').mockReturnValue([{ trip_id: 'T1' }]),
+            jest.spyOn(gtfsData, 'getRecordCounts').mockReturnValue({
+                routes: 1, stops: 1, stop_times: 1, trips: 1
+            }),
             jest.spyOn(gtfsData, 'findRouteByShortName').mockReturnValue(null),
             jest.spyOn(gtfsData, 'findStopsByCode').mockReturnValue([])
         ];

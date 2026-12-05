@@ -2,15 +2,17 @@
  * GTFS Data Module
  * 
  * Encapsulates GTFS data loading and access, providing a centralized
- * module for managing in-memory GTFS data structures.
+ * module for managing GTFS data and its disk-backed stop-time index.
  */
 
 const fs = require('fs');
 const path = require('path');
-const { parseCsvFile } = require('./csvParser');
+const Database = require('better-sqlite3');
+const { forEachCsvRow, parseCsvFile } = require('./csvParser');
 
 // In-memory data structures
-let stop_times = [];
+let stopTimesDatabase = null;
+let stopTimesCount = 0;
 let routes = [];
 let stops = [];
 let planned_trips = [];
@@ -20,8 +22,69 @@ let routesById = new Map();
 let routesByShortName = new Map();
 let stopsByCode = new Map();
 let tripsById = new Map();
-let stopTimesByStopId = new Map();
-let stopTimesByTripId = new Map();
+let stopTimesCacheDirectory = null;
+
+function removeStopTimesCache(database, directory) {
+    if (!database) return;
+    database.close();
+    fs.unlinkSync(path.join(directory, 'stop-times.sqlite'));
+    fs.rmdirSync(directory);
+}
+
+process.once('exit', () => {
+    if (stopTimesDatabase) {
+        try {
+            removeStopTimesCache(stopTimesDatabase, stopTimesCacheDirectory);
+        } catch (error) {
+            console.error(`Failed to remove GTFS stop-time cache: ${error.message}`);
+        }
+    }
+});
+
+function buildStopTimesIndex(filePath) {
+    const cacheRoot = path.join(__dirname, 'temp');
+    fs.mkdirSync(cacheRoot, { recursive: true });
+    const directory = fs.mkdtempSync(path.join(cacheRoot, `gtfs-index-${process.pid}-`));
+    let database;
+    try {
+        database = new Database(path.join(directory, 'stop-times.sqlite'));
+        database.pragma('cache_size = -4096');
+        database.pragma('temp_store = FILE');
+        database.exec('CREATE TABLE stop_times (trip_id TEXT NOT NULL, stop_id TEXT NOT NULL, record TEXT NOT NULL)');
+        const insert = database.prepare('INSERT INTO stop_times (trip_id, stop_id, record) VALUES (?, ?, ?)');
+        let headers = null;
+        let count = 0;
+        database.transaction(() => {
+            forEachCsvRow(filePath, fields => {
+                if (headers === null) {
+                    headers = fields.map(header => header.trim());
+                    return;
+                }
+                const record = {};
+                headers.forEach((header, index) => {
+                    record[header] = fields[index] === undefined ? '' : fields[index].trim();
+                });
+                count++;
+                for (const field of ['trip_id', 'arrival_time', 'departure_time', 'stop_id', 'stop_sequence']) {
+                    if (record[field] === undefined || record[field] === '') {
+                        throw new Error(`stop_times.txt row ${count} is missing required field ${field}`);
+                    }
+                }
+                insert.run(record.trip_id, record.stop_id, JSON.stringify(record));
+            });
+            if (count === 0) throw new Error('stop_times.txt contains no usable data rows');
+            database.exec('CREATE INDEX stop_times_by_stop ON stop_times (stop_id); CREATE INDEX stop_times_by_trip ON stop_times (trip_id)');
+        })();
+        return { database, directory, count };
+    } catch (error) {
+        if (database) {
+            database.close();
+            fs.unlinkSync(path.join(directory, 'stop-times.sqlite'));
+        }
+        fs.rmdirSync(directory);
+        throw error;
+    }
+}
 
 /**
  * Load or reload GTFS data from files
@@ -65,14 +128,7 @@ function loadGTFSData(gtfsDirectory = './config/GTFS') {
         
         // Load each file with error handling
         // Use temporary variables to avoid modifying state until all files are parsed
-        let new_stop_times, new_routes, new_stops, new_planned_trips;
-        
-        try {
-            new_stop_times = parseCsvFile(path.join(gtfsDirectory, files.stop_times));
-            console.log(`${Date(d)}: -I- Loaded ${new_stop_times.length} stop_times records`);
-        } catch (error) {
-            throw new Error(`Failed to parse stop_times.txt: ${error.message}`);
-        }
+        let new_routes, new_stops, new_planned_trips;
         
         try {
             new_routes = parseCsvFile(path.join(gtfsDirectory, files.routes));
@@ -101,11 +157,17 @@ function loadGTFSData(gtfsDirectory = './config/GTFS') {
             ? parseCsvFile(path.join(gtfsDirectory, files.calendar_dates))
             : [];
 
-        validateLoadedRecords(new_routes, new_stops, new_stop_times, new_planned_trips);
+        validateLoadedRecords(new_routes, new_stops, new_planned_trips);
 
-        const indexes = createIndexes(new_routes, new_stops, new_planned_trips, new_stop_times);
+        const indexes = createIndexes(new_routes, new_stops, new_planned_trips);
+        const newStopTimes = buildStopTimesIndex(path.join(gtfsDirectory, files.stop_times));
+        console.log(`${Date(d)}: -I- Loaded ${newStopTimes.count} stop_times records`);
 
-        stop_times = new_stop_times;
+        const oldDatabase = stopTimesDatabase;
+        const oldDirectory = stopTimesCacheDirectory;
+        stopTimesDatabase = newStopTimes.database;
+        stopTimesCacheDirectory = newStopTimes.directory;
+        stopTimesCount = newStopTimes.count;
         routes = new_routes;
         stops = new_stops;
         planned_trips = new_planned_trips;
@@ -115,8 +177,13 @@ function loadGTFSData(gtfsDirectory = './config/GTFS') {
         routesByShortName = indexes.routesByShortName;
         stopsByCode = indexes.stopsByCode;
         tripsById = indexes.tripsById;
-        stopTimesByStopId = indexes.stopTimesByStopId;
-        stopTimesByTripId = indexes.stopTimesByTripId;
+        if (oldDatabase) {
+            try {
+                removeStopTimesCache(oldDatabase, oldDirectory);
+            } catch (error) {
+                console.error(`Failed to remove old GTFS stop-time cache: ${error.message}`);
+            }
+        }
         
         console.log(`${Date(d)}: -I- GTFS data loaded successfully`);
         
@@ -148,7 +215,18 @@ function getStops() {
  * @returns {Array} Array of stop time objects
  */
 function getStopTimes() {
-    return stop_times;
+    if (!stopTimesDatabase) return [];
+    return stopTimesDatabase.prepare('SELECT record FROM stop_times ORDER BY rowid').all()
+        .map(row => JSON.parse(row.record));
+}
+
+function getRecordCounts() {
+    return {
+        routes: routes.length,
+        stops: stops.length,
+        stop_times: stopTimesCount,
+        trips: planned_trips.length
+    };
 }
 
 /**
@@ -194,17 +272,15 @@ function getActiveServiceIds(date) {
     return activeServices;
 }
 
-function validateLoadedRecords(newRoutes, newStops, newStopTimes, newTrips) {
+function validateLoadedRecords(newRoutes, newStops, newTrips) {
     const requiredFields = {
         'routes.txt': ['route_id', 'route_short_name', 'route_long_name', 'route_type'],
         'stops.txt': ['stop_id', 'stop_name', 'stop_lat', 'stop_lon'],
-        'stop_times.txt': ['trip_id', 'arrival_time', 'departure_time', 'stop_id', 'stop_sequence'],
         'trips.txt': ['route_id', 'service_id', 'trip_id']
     };
     const datasets = [
         ['routes.txt', newRoutes],
         ['stops.txt', newStops],
-        ['stop_times.txt', newStopTimes],
         ['trips.txt', newTrips]
     ];
 
@@ -223,7 +299,7 @@ function validateLoadedRecords(newRoutes, newStops, newStopTimes, newTrips) {
 
 }
 
-function createIndexes(loadedRoutes, loadedStops, loadedTrips, loadedStopTimes) {
+function createIndexes(loadedRoutes, loadedStops, loadedTrips) {
     const newRoutesById = new Map(loadedRoutes.map(route => [route.route_id, route]));
     const newRoutesByShortName = new Map(
         loadedRoutes.map(route => [String(route.route_short_name).toUpperCase(), route])
@@ -236,28 +312,11 @@ function createIndexes(loadedRoutes, loadedStops, loadedTrips, loadedStopTimes) 
         newStopsByCode.get(code).push(stop);
     }
     const newTripsById = new Map(loadedTrips.map(trip => [trip.trip_id, trip]));
-    const newStopTimesByStopId = new Map();
-    const newStopTimesByTripId = new Map();
-
-    for (const stopTime of loadedStopTimes) {
-        if (!newStopTimesByStopId.has(stopTime.stop_id)) {
-            newStopTimesByStopId.set(stopTime.stop_id, []);
-        }
-        newStopTimesByStopId.get(stopTime.stop_id).push(stopTime);
-
-        if (!newStopTimesByTripId.has(stopTime.trip_id)) {
-            newStopTimesByTripId.set(stopTime.trip_id, []);
-        }
-        newStopTimesByTripId.get(stopTime.trip_id).push(stopTime);
-    }
-
     return {
         routesById: newRoutesById,
         routesByShortName: newRoutesByShortName,
         stopsByCode: newStopsByCode,
-        tripsById: newTripsById,
-        stopTimesByStopId: newStopTimesByStopId,
-        stopTimesByTripId: newStopTimesByTripId
+        tripsById: newTripsById
     };
 }
 
@@ -282,11 +341,15 @@ function findRouteById(routeId) {
 }
 
 function findStopTimesByStopId(stopId) {
-    return stopTimesByStopId.get(stopId) || [];
+    if (!stopTimesDatabase) return [];
+    return stopTimesDatabase.prepare('SELECT record FROM stop_times WHERE stop_id = ? ORDER BY rowid')
+        .all(stopId).map(row => JSON.parse(row.record));
 }
 
 function findStopTimesByTripId(tripId) {
-    return stopTimesByTripId.get(tripId) || [];
+    if (!stopTimesDatabase) return [];
+    return stopTimesDatabase.prepare('SELECT record FROM stop_times WHERE trip_id = ? ORDER BY rowid')
+        .all(tripId).map(row => JSON.parse(row.record));
 }
 
 module.exports = {
@@ -294,6 +357,7 @@ module.exports = {
     getRoutes,
     getStops,
     getStopTimes,
+    getRecordCounts,
     getTrips,
     getActiveServiceIds,
     findRouteByShortName,

@@ -6,7 +6,7 @@
  * - Extracting and validating files
  * - Backing up current data
  * - Replacing files atomically
- * - Reloading data into memory
+ * - Reloading GTFS data and its stop-time index
  * - Cleanup and rollback on failures
  */
 
@@ -79,7 +79,10 @@ async function performUpdate(config) {
         d = Date.now();
         console.log(`${Date(d)}: -I- Step 2/7: Extracting zip archive`);
         
-        const extractResult = await extractZip(downloadResult.filePath, extractPath);
+        const extractResult = await extractZip(downloadResult.filePath, extractPath, [
+            'routes.txt', 'stops.txt', 'stop_times.txt', 'trips.txt',
+            'calendar.txt', 'calendar_dates.txt'
+        ]);
         
         if (!extractResult.success) {
             throw {
@@ -150,18 +153,13 @@ async function performUpdate(config) {
         d = Date.now();
         console.log(`${Date(d)}: -I- Step 5/7: File replacement completed successfully`);
         
-        // Step 6: Reload data into memory
+        // Step 6: Reload data and the stop-time index
         d = Date.now();
-        console.log(`${Date(d)}: -I- Step 6/7: Reloading GTFS data into memory`);
+        console.log(`${Date(d)}: -I- Step 6/7: Reloading GTFS data and stop-time index`);
         
         try {
             // Store previous data counts for comparison
-            const previousCounts = {
-                routes: gtfsData.getRoutes().length,
-                stops: gtfsData.getStops().length,
-                stop_times: gtfsData.getStopTimes().length,
-                trips: gtfsData.getTrips().length
-            };
+            const previousCounts = gtfsData.getRecordCounts();
             
             d = Date.now();
             console.log(`${Date(d)}: -I- Previous data counts - Routes: ${previousCounts.routes}, Stops: ${previousCounts.stops}, Stop Times: ${previousCounts.stop_times}, Trips: ${previousCounts.trips}`);
@@ -170,12 +168,7 @@ async function performUpdate(config) {
             gtfsData.loadGTFSData(config.gtfs_directory);
             
             // Get new data counts
-            updateStatus.recordCounts = {
-                routes: gtfsData.getRoutes().length,
-                stops: gtfsData.getStops().length,
-                stop_times: gtfsData.getStopTimes().length,
-                trips: gtfsData.getTrips().length
-            };
+            updateStatus.recordCounts = gtfsData.getRecordCounts();
             
             d = Date.now();
             console.log(`${Date(d)}: -I- New data counts - Routes: ${updateStatus.recordCounts.routes}, Stops: ${updateStatus.recordCounts.stops}, Stop Times: ${updateStatus.recordCounts.stop_times}, Trips: ${updateStatus.recordCounts.trips}`);
