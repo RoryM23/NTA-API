@@ -7,6 +7,7 @@ const { compareDepartures } = require('../live/compareDepartures');
 
 jest.mock('../../storageManager', () => ({
     ...jest.requireActual('../../storageManager'),
+    INDEX_CACHE_ROOT: require('../helpers/indexCache').createIndexRoot(),
     prepareStorage: jest.fn().mockResolvedValue(),
     checkSpace: jest.fn().mockResolvedValue()
 }));
@@ -16,7 +17,10 @@ const gtfsData = require('../../gtfsData');
 const gtfsUpdater = require('../../gtfsUpdater');
 const configLoader = require('../../configLoader');
 const storageManager = require('../../storageManager');
+const { cleanupIndexRoot } = require('../helpers/indexCache');
 const { createApp, getRealtimeArrivals, startServer } = require('../../app');
+
+afterAll(() => cleanupIndexRoot(gtfsData, storageManager.INDEX_CACHE_ROOT));
 
 function request(server, requestPath) {
     return new Promise((resolve, reject) => {

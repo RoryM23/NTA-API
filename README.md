@@ -125,16 +125,23 @@ Downloads and ZIP entries are streamed, and updates extract only the GTFS files
 the app uses. Stop times are indexed in a disk-backed SQLite cache under the
 project's `temp` directory; other GTFS datasets remain in memory. Allow enough
 free disk space for the downloaded archive, extracted files, backup and both the
-old and new indexes during an update. The index is rebuilt on startup and removed
-on a normal shutdown; an unclean termination can leave `gtfs-index-<pid>-*`
-directories in `temp`. At startup and before updates, the app removes recognized
+old and new indexes during an update. A completed stop-time index is retained in
+`temp/persistent` and reused when its source file's SHA-256 hash and index version
+match and SQLite's quick check succeeds. Startup still validates the GTFS files
+and reads the stop-times file to calculate its hash; changed or invalid indexes
+are rebuilt. Persistent indexes and active per-process copies are hard links to
+the same file, so they do not consume duplicate space. Filesystems without hard
+link support fall back to rebuilding the temporary index, with a warning.
+An unclean termination can leave `gtfs-index-<pid>-*` directories in `temp`.
+At startup and before updates, the app removes recognized
 index caches and partial downloads only when their owning process is no longer
 running. It leaves active caches, backups, and directories with unexpected contents
 untouched. Completed downloads and extracted files left by an interrupted update
 are not removed by this startup cleanup because their ownership cannot be verified.
 It reports available disk space and warns if a rough estimate based on the current
 feed suggests insufficient space, or less than 10% remains; the operation still
-proceeds. The estimate allows six times the current stop-times file for the new
+proceeds. Startup estimates assume an index rebuild even if the cached index can
+be reused. The estimate allows six times the current stop-times file for the new
 index and, for updates, space for downloaded, extracted, backed-up and staged files.
 It is not a guarantee, especially if the feed grows or SQLite needs extra temporary
 space. Code calling

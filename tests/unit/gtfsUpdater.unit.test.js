@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 jest.mock('../../storageManager', () => ({
     ...jest.requireActual('../../storageManager'),
+    INDEX_CACHE_ROOT: require('../helpers/indexCache').createIndexRoot(),
     prepareStorage: jest.fn().mockResolvedValue(),
     checkSpace: jest.fn().mockResolvedValue()
 }));
@@ -19,8 +20,12 @@ const {
     performUpdate
 } = require('../../gtfsUpdater');
 const gtfsData = require('../../gtfsData');
+const { INDEX_CACHE_ROOT } = require('../../storageManager');
+const { cleanupIndexRoot } = require('../helpers/indexCache');
 const nock = require('nock');
 const AdmZip = require('adm-zip');
+
+afterAll(() => cleanupIndexRoot(gtfsData, INDEX_CACHE_ROOT));
 
 describe('GTFS Updater Scheduler - Unit Tests', () => {
     const testTempDir = path.join(__dirname, '..', '..', 'temp', 'unit-test-scheduler');

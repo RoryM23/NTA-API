@@ -7,7 +7,15 @@
 const fc = require('fast-check');
 const fs = require('fs');
 const path = require('path');
+jest.mock('../../storageManager', () => ({
+    ...jest.requireActual('../../storageManager'),
+    INDEX_CACHE_ROOT: require('../helpers/indexCache').createIndexRoot()
+}));
 const gtfsData = require('../../gtfsData');
+const { INDEX_CACHE_ROOT } = require('../../storageManager');
+const { cleanupIndexRoot } = require('../helpers/indexCache');
+
+afterAll(() => cleanupIndexRoot(gtfsData, INDEX_CACHE_ROOT));
 
 describe('GTFS Data Module - Property Tests', () => {
     

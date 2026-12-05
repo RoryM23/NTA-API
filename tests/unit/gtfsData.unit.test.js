@@ -7,7 +7,18 @@
 
 const fs = require('fs');
 const path = require('path');
+const { spawn, spawnSync } = require('child_process');
+const { clearTimeout } = require('timers');
+const Database = require('better-sqlite3');
+jest.mock('../../storageManager', () => ({
+    ...jest.requireActual('../../storageManager'),
+    INDEX_CACHE_ROOT: require('../helpers/indexCache').createIndexRoot()
+}));
 const gtfsData = require('../../gtfsData');
+const { INDEX_CACHE_ROOT } = require('../../storageManager');
+const { cleanupIndexRoot } = require('../helpers/indexCache');
+
+afterAll(() => cleanupIndexRoot(gtfsData, INDEX_CACHE_ROOT));
 
 describe('GTFS Data Module - Unit Tests', () => {
     const testDataDir = path.join(__dirname, '..', '..', 'temp', 'unit-test-gtfs');
@@ -39,6 +50,233 @@ describe('GTFS Data Module - Unit Tests', () => {
             expect(gtfsData.getStops().length).toBeGreaterThan(0);
             expect(gtfsData.getStopTimes().length).toBeGreaterThan(0);
             expect(gtfsData.getTrips().length).toBeGreaterThan(0);
+        });
+
+        test('reuses the persistent index in a new process', () => {
+            createValidGTFSFiles(testDataDir);
+            gtfsData.loadGTFSData(testDataDir);
+            const expected = gtfsData.findStopTimesByTripId('T1');
+            gtfsData.closeStopTimesIndex();
+            const script = [
+                "const path = require('path');",
+                "const storage = require(path.join(process.argv[1], 'storageManager'));",
+                'storage.INDEX_CACHE_ROOT = process.argv[3];',
+                "const data = require(path.join(process.argv[1], 'gtfsData'));",
+                'data.loadGTFSData(process.argv[2]);',
+                "console.log('RESULT=' + JSON.stringify(data.findStopTimesByTripId('T1')));"
+            ].join('\n');
+            const child = spawnSync(process.execPath,
+                ['-e', script, path.resolve(__dirname, '..', '..'), testDataDir, INDEX_CACHE_ROOT],
+                { encoding: 'utf8' });
+
+            expect(child.status).toBe(0);
+            expect(child.stdout).toContain('Reused cached GTFS stop-time index');
+            expect(child.stdout).toContain(`RESULT=${JSON.stringify(expected)}`);
+        });
+
+        test('keeps another process index usable when a new feed is loaded', async () => {
+            createValidGTFSFiles(testDataDir);
+            gtfsData.loadGTFSData(testDataDir);
+            const expected = gtfsData.findStopTimesByTripId('T1');
+            const script = [
+                "const path = require('path');",
+                "const storage = require(path.join(process.argv[1], 'storageManager'));",
+                'storage.INDEX_CACHE_ROOT = process.argv[3];',
+                "const data = require(path.join(process.argv[1], 'gtfsData'));",
+                'data.loadGTFSData(process.argv[2]);',
+                "console.log('READY');",
+                "process.stdin.once('data', () => {",
+                "  console.log('RESULT=' + JSON.stringify(data.findStopTimesByTripId('T1')));",
+                '  process.exit(0);',
+                '});',
+                "process.stdin.once('end', () => process.exit(1));"
+            ].join('\n');
+            const child = spawn(process.execPath,
+                ['-e', script, path.resolve(__dirname, '..', '..'), testDataDir, INDEX_CACHE_ROOT]);
+            let output = '';
+            let errors = '';
+            child.stderr.on('data', chunk => { errors += chunk.toString(); });
+            const exited = new Promise((resolve, reject) => {
+                child.once('error', reject);
+                child.once('close', resolve);
+            });
+            const ready = new Promise((resolve, reject) => {
+                const timer = setTimeout(() => reject(new Error('Child did not load its index')), 15000);
+                child.stdout.on('data', chunk => {
+                    output += chunk.toString();
+                    if (output.includes('READY')) {
+                        clearTimeout(timer);
+                        resolve();
+                    }
+                });
+                child.once('error', error => {
+                    clearTimeout(timer);
+                    reject(error);
+                });
+                child.once('close', code => {
+                    clearTimeout(timer);
+                    if (!output.includes('READY')) reject(new Error(`Child exited ${code}: ${errors}`));
+                });
+            });
+
+            try {
+                await ready;
+                const filePath = path.join(testDataDir, 'stop_times.txt');
+                const original = fs.readFileSync(filePath, 'utf8');
+                fs.writeFileSync(filePath, original.replace(/08:00:00/g, '08:01:00'));
+                gtfsData.loadGTFSData(testDataDir);
+                child.stdin.write('check\n');
+                expect(await exited).toBe(0);
+                expect(output).toContain(`RESULT=${JSON.stringify(expected)}`);
+                expect(gtfsData.findStopTimesByTripId('T1')[0].departure_time).toBe('08:01:00');
+            } finally {
+                child.stdin.end();
+                await exited;
+            }
+        }, 20000);
+
+        test('rebuilds the index when stop times change without changing file size or mtime', () => {
+            createValidGTFSFiles(testDataDir);
+            gtfsData.loadGTFSData(testDataDir);
+            const filePath = path.join(testDataDir, 'stop_times.txt');
+            const original = fs.readFileSync(filePath, 'utf8');
+            const stats = fs.statSync(filePath);
+            fs.writeFileSync(filePath, original.replace(/08:00:00/g, '08:01:00'));
+            fs.utimesSync(filePath, stats.atime, stats.mtime);
+
+            gtfsData.loadGTFSData(testDataDir);
+
+            expect(gtfsData.findStopTimesByTripId('T1')[0].departure_time).toBe('08:01:00');
+            expect(fs.readdirSync(path.join(INDEX_CACHE_ROOT, 'persistent'))).toHaveLength(1);
+        });
+
+        test('does not remove an index created by a newer cache version', () => {
+            createValidGTFSFiles(testDataDir);
+            gtfsData.loadGTFSData(testDataDir);
+            const cacheDirectory = path.join(INDEX_CACHE_ROOT, 'persistent');
+            const name = fs.readdirSync(cacheDirectory)[0];
+            const futureCache = path.join(cacheDirectory, name.replace('stop-times-v1-', 'stop-times-v2-'));
+            fs.linkSync(path.join(cacheDirectory, name), futureCache);
+
+            try {
+                gtfsData.loadGTFSData(testDataDir);
+                expect(fs.existsSync(futureCache)).toBe(true);
+            } finally {
+                fs.unlinkSync(futureCache);
+            }
+        });
+
+        test('rebuilds an invalid persistent index instead of reusing it', () => {
+            createValidGTFSFiles(testDataDir);
+            gtfsData.loadGTFSData(testDataDir);
+            const expected = gtfsData.findStopTimesByTripId('T1');
+            gtfsData.closeStopTimesIndex();
+            const cacheDirectory = path.join(INDEX_CACHE_ROOT, 'persistent');
+            const cachePath = path.join(cacheDirectory, fs.readdirSync(cacheDirectory)[0]);
+            const database = new Database(cachePath);
+            database.exec('DROP INDEX stop_times_by_stop');
+            database.close();
+            const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+            try {
+                gtfsData.loadGTFSData(testDataDir);
+                expect(gtfsData.findStopTimesByTripId('T1')).toEqual(expected);
+                expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('failed validation'));
+            } finally {
+                warnSpy.mockRestore();
+            }
+        });
+
+        test('rebuilds a corrupted SQLite cache', () => {
+            createValidGTFSFiles(testDataDir);
+            gtfsData.loadGTFSData(testDataDir);
+            const expected = gtfsData.findStopTimesByTripId('T1');
+            gtfsData.closeStopTimesIndex();
+            const cacheDirectory = path.join(INDEX_CACHE_ROOT, 'persistent');
+            const cachePath = path.join(cacheDirectory, fs.readdirSync(cacheDirectory)[0]);
+            fs.writeFileSync(cachePath, 'not a SQLite database');
+            const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+            try {
+                gtfsData.loadGTFSData(testDataDir);
+                expect(gtfsData.findStopTimesByTripId('T1')).toEqual(expected);
+                expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Failed to reuse GTFS stop-time index'));
+            } finally {
+                warnSpy.mockRestore();
+            }
+        });
+
+        test('retains the previous index if the source changes while indexing', () => {
+            createValidGTFSFiles(testDataDir);
+            gtfsData.loadGTFSData(testDataDir);
+            const expected = gtfsData.findStopTimesByTripId('T1');
+            const filePath = path.join(testDataDir, 'stop_times.txt');
+            const original = fs.readFileSync(filePath, 'utf8');
+            fs.writeFileSync(filePath, original.replace(/08:00:00/g, '08:02:00'));
+            const open = fs.openSync;
+            let sourceReads = 0;
+            const openSpy = jest.spyOn(fs, 'openSync').mockImplementation((file, flags, mode) => {
+                if (file === filePath && flags === 'r' && ++sourceReads === 2) {
+                    fs.writeFileSync(filePath, original.replace(/08:00:00/g, '08:03:00'));
+                }
+                return open(file, flags, mode);
+            });
+
+            try {
+                expect(() => gtfsData.loadGTFSData(testDataDir)).toThrow('changed while building its index');
+                expect(gtfsData.findStopTimesByTripId('T1')).toEqual(expected);
+                expect(fs.readdirSync(path.join(INDEX_CACHE_ROOT, 'persistent'))).toHaveLength(1);
+            } finally {
+                openSpy.mockRestore();
+            }
+        });
+
+        test('does not use a cached index if its source changes during validation', () => {
+            createValidGTFSFiles(testDataDir);
+            gtfsData.loadGTFSData(testDataDir);
+            const expected = gtfsData.findStopTimesByTripId('T1');
+            const filePath = path.join(testDataDir, 'stop_times.txt');
+            const original = fs.readFileSync(filePath, 'utf8');
+            const link = fs.linkSync;
+            const cacheDirectory = path.join(INDEX_CACHE_ROOT, 'persistent');
+            const linkSpy = jest.spyOn(fs, 'linkSync').mockImplementation((source, target) => {
+                const result = link(source, target);
+                if (path.dirname(source) === cacheDirectory) {
+                    fs.writeFileSync(filePath, original.replace(/08:00:00/g, '08:02:00'));
+                }
+                return result;
+            });
+
+            try {
+                expect(() => gtfsData.loadGTFSData(testDataDir)).toThrow('changed while loading its cached index');
+                expect(gtfsData.findStopTimesByTripId('T1')).toEqual(expected);
+            } finally {
+                linkSpy.mockRestore();
+            }
+        });
+
+        test('keeps the existing cache and loads normally when hard links are unavailable', () => {
+            createValidGTFSFiles(testDataDir);
+            gtfsData.loadGTFSData(testDataDir);
+            const expected = gtfsData.findStopTimesByTripId('T1');
+            const cacheDirectory = path.join(INDEX_CACHE_ROOT, 'persistent');
+            const cachePath = path.join(cacheDirectory, fs.readdirSync(cacheDirectory)[0]);
+            const linkSpy = jest.spyOn(fs, 'linkSync').mockImplementation(() => {
+                const error = new Error('hard links unavailable');
+                error.code = 'ENOTSUP';
+                throw error;
+            });
+            const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+            try {
+                gtfsData.loadGTFSData(testDataDir);
+                expect(gtfsData.findStopTimesByTripId('T1')).toEqual(expected);
+                expect(fs.existsSync(cachePath)).toBe(true);
+                expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('hard links unavailable'));
+            } finally {
+                linkSpy.mockRestore();
+                warnSpy.mockRestore();
+            }
         });
 
         test('should preserve existing data and indexes when a replacement feed is invalid', () => {

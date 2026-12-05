@@ -12,12 +12,16 @@ const express = require('express');
 const AdmZip = require('adm-zip');
 jest.mock('../../storageManager', () => ({
     ...jest.requireActual('../../storageManager'),
+    INDEX_CACHE_ROOT: require('../helpers/indexCache').createIndexRoot(),
     prepareStorage: jest.fn().mockResolvedValue(),
     checkSpace: jest.fn().mockResolvedValue()
 }));
 const { performUpdate } = require('../../gtfsUpdater');
 const gtfsData = require('../../gtfsData');
 const storageManager = require('../../storageManager');
+const { cleanupIndexRoot } = require('../helpers/indexCache');
+
+afterAll(() => cleanupIndexRoot(gtfsData, storageManager.INDEX_CACHE_ROOT));
 
 describe('GTFS Updater - Integration Tests', () => {
     const testTempDir = path.join(__dirname, '..', '..', 'temp', 'integration-test');
@@ -209,7 +213,17 @@ describe('GTFS Updater - Integration Tests', () => {
             expect(updatedRoutes).toHaveLength(3);
             expect(updatedStops).toHaveLength(3);
             expect(updatedTrips).toHaveLength(3);
-            
+
+            gtfsData.closeStopTimesIndex();
+            const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
+            try {
+                gtfsData.loadGTFSData(testGtfsDir);
+                expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('Reused cached GTFS stop-time index'));
+                expect(gtfsData.getRecordCounts().stop_times).toBe(3);
+            } finally {
+                logSpy.mockRestore();
+            }
+
             // Verify file contents were updated
             const routesContent = fs.readFileSync(path.join(testGtfsDir, 'routes.txt'), 'utf8');
             expect(routesContent).toContain('Route One Updated');

@@ -164,9 +164,10 @@ async function checkSpace(config, operation, cacheRoot = INDEX_CACHE_ROOT) {
         const estimate = sizes.stopTimes
             ? `${(volume.estimated / GIB).toFixed(2)} GiB`
             : 'unavailable (no local stop_times.txt)';
-        console.log(`GTFS disk space [${diskPath}]: ${available} GiB available; estimated additional ${operation} space: ${estimate}`);
+        const work = operation === 'startup' ? 'startup if the index is rebuilt' : operation;
+        console.log(`GTFS disk space [${diskPath}]: ${available} GiB available; estimated additional ${work} space: ${estimate}`);
         if (volume.estimated > volume.free || (volume.size > 0 && volume.free / volume.size < 0.1)) {
-            console.warn(`Low disk space [${diskPath}]: ${available} GiB available; estimated additional ${operation} space: ${estimate}. The estimate is approximate.`);
+            console.warn(`Low disk space [${diskPath}]: ${available} GiB available; estimated additional ${work} space: ${estimate}. The estimate is approximate.`);
         }
     }
     if (!sizes.stopTimes) {

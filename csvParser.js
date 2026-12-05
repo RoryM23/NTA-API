@@ -1,7 +1,7 @@
 const fs = require('fs');
 const { StringDecoder } = require('string_decoder');
 
-function forEachCsvRow(filePath, onRow) {
+function forEachCsvRow(filePath, onRow, onChunk) {
     const fileDescriptor = fs.openSync(filePath, 'r');
     const buffer = Buffer.alloc(64 * 1024);
     const decoder = new StringDecoder('utf8');
@@ -58,6 +58,7 @@ function forEachCsvRow(filePath, onRow) {
     try {
         let bytesRead;
         while ((bytesRead = fs.readSync(fileDescriptor, buffer, 0, buffer.length, null)) > 0) {
+            if (onChunk) onChunk(buffer.subarray(0, bytesRead));
             processChunk(decoder.write(buffer.subarray(0, bytesRead)));
         }
         processChunk(decoder.end());
