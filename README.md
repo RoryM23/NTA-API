@@ -170,8 +170,7 @@ GET /stops/:code
 
 Returns information about a specific stop by its stop code.
 The response contains up to three arrivals within two hours. Stop-specific
-realtime predictions up to five minutes past their estimated departure are
-included and displayed as "now"; older past predictions are excluded. When a
+realtime predictions that have already departed are excluded. When a
 realtime prediction is missing, GTFS trips active on that service date are
 included as scheduled fallbacks (`real_time: false`) only if their scheduled
 departure has not passed. This requires `calendar.txt` or `calendar_dates.txt`

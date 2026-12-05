@@ -75,6 +75,46 @@ describe('Express API', () => {
 });
 
 describe('Realtime stop arrivals', () => {
+    test('matches the next three observed departures at stop 7392, excluding a past prediction', () => {
+        const now = new Date('2026-12-05T12:47:16.642Z');
+        const stopId = '8220DB007392';
+        const predictions = [
+            ['C2', '2026-12-05T12:46:29Z'],
+            ['C4', '2026-12-05T12:58:20Z'],
+            ['C1', '2026-12-05T13:08:42Z'],
+            ['C3', '2026-12-05T13:10:15Z'],
+            ['52', '2026-12-05T13:13:45Z']
+        ];
+        const spies = [
+            jest.spyOn(gtfsData, 'findTripById')
+                .mockImplementation(tripId => ({ route_id: tripId })),
+            jest.spyOn(gtfsData, 'findRouteById')
+                .mockImplementation(routeId => ({ route_short_name: routeId })),
+            jest.spyOn(gtfsData, 'findStopTimesByTripId').mockReturnValue([]),
+            jest.spyOn(gtfsData, 'findStopTimesByStopId').mockReturnValue([]),
+            jest.spyOn(gtfsData, 'getActiveServiceIds').mockReturnValue(null)
+        ];
+
+        try {
+            const entities = predictions.map(([route, time]) => ({
+                trip_update: {
+                    trip: { trip_id: route, start_date: '20261205' },
+                    stop_time_update: [{
+                        stop_id: stopId,
+                        departure: { time: Date.parse(time) / 1000 }
+                    }]
+                }
+            }));
+            const arrivals = getRealtimeArrivals({ stop_id: stopId }, now, entities);
+
+            expect(arrivals.map(arrival => arrival.route_name)).toEqual(['C4', 'C1', 'C3']);
+            expect(arrivals.map(arrival => arrival.mins_to_departure))
+                .toEqual(['11 min', '21 min', '22 min']);
+        } finally {
+            spies.forEach(spy => spy.mockRestore());
+        }
+    });
+
     test('uses stop-ID-matched absolute predictions when static trip data is unavailable', () => {
         const now = new Date('2026-07-01T10:00:00.000Z');
         const tripLookup = jest.spyOn(gtfsData, 'findTripById').mockReturnValue(null);
@@ -142,7 +182,7 @@ describe('Realtime stop arrivals', () => {
         }
     });
 
-    test('returns a recent due departure before later routes', () => {
+    test('excludes a recent past departure before later routes', () => {
         const now = new Date('2026-12-04T11:34:39.401Z');
         const trips = {
             W6: { route_id: 'RW6', service_id: 'S1', trip_headsign: 'The Square' },
@@ -198,9 +238,9 @@ describe('Realtime stop arrivals', () => {
                 }
             ]);
 
-            expect(arrivals.map(arrival => arrival.route_name)).toEqual(['W6', 'C4', 'L59']);
+            expect(arrivals.map(arrival => arrival.route_name)).toEqual(['C4', 'L59']);
             expect(arrivals.map(arrival => arrival.mins_to_departure))
-                .toEqual(['now', '17 min', '26 min']);
+                .toEqual(['17 min', '26 min']);
         } finally {
             tripLookup.mockRestore();
             routeLookup.mockRestore();
@@ -293,7 +333,7 @@ describe('Realtime stop arrivals', () => {
         }
     });
 
-    test('includes recent past realtime predictions as now and rejects stale ones', () => {
+    test('excludes both recent and stale past realtime predictions', () => {
         const now = new Date('2026-07-01T10:00:00.000Z');
         const trips = {
             RECENT: { route_id: 'RRECENT', trip_headsign: 'Recent' },
@@ -350,13 +390,9 @@ describe('Realtime stop arrivals', () => {
                 }
             ], diagnostics);
 
-            expect(arrivals).toHaveLength(1);
-            expect(arrivals[0].route_name).toBe('R');
-            expect(arrivals[0].mins_to_departure).toBe('now');
+            expect(arrivals).toHaveLength(0);
             expect(diagnostics.upcomingPredictions).toBe(0);
-            expect(diagnostics.recentPastPredictions).toBe(1);
-            expect(diagnostics.pastPredictionsReturned).toBe(1);
-            expect(diagnostics.returnedRoutes).toEqual(['R']);
+            expect(diagnostics.returnedRoutes).toEqual([]);
         } finally {
             tripLookup.mockRestore();
             routeLookup.mockRestore();
@@ -450,7 +486,6 @@ describe('Realtime stop arrivals', () => {
                 realtimeTime: 1782896400,
                 delaySeconds: null
             }]);
-            expect(diagnostics.pastPredictionsReturned).toBe(0);
             expect(diagnostics.eligibleRoutes).toEqual(['52', 'C1', 'C1', 'C4', 'L']);
             expect(diagnostics.returnedRoutes).toEqual(['52', 'C1', 'C1']);
         } finally {

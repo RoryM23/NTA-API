@@ -10,7 +10,6 @@ const { enableFileLogging, flushFileLogging } = require('./logger');
 
 const REALTIME_URL = 'https://api.nationaltransport.ie/gtfsr/v2/gtfsr?format=json';
 const ARRIVAL_WINDOW_MS = 2 * 60 * 60 * 1000;
-const RECENT_PAST_GRACE_MS = 5 * 60 * 1000;
 let realtimeCache = { expiresAt: 0, data: null };
 
 function parseGtfsTime(value, baseDate = new Date()) {
@@ -127,8 +126,6 @@ function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
     diagnostics.timedStopUpdates = 0;
     diagnostics.predictionsInWindow = 0;
     diagnostics.upcomingPredictions = 0;
-    diagnostics.recentPastPredictions = 0;
-    diagnostics.pastPredictionsReturned = 0;
     diagnostics.scheduledFallbackPredictions = 0;
     diagnostics.serviceCalendarAvailable = false;
     diagnostics.pastDepartures = [];
@@ -200,8 +197,7 @@ function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
                     realtimeTime: event.time == null ? null : event.time,
                     delaySeconds: event.delay == null ? null : event.delay
                 });
-                if (now.getTime() - departure.getTime() > RECENT_PAST_GRACE_MS) continue;
-                diagnostics.recentPastPredictions++;
+                continue;
             } else {
                 diagnostics.upcomingPredictions++;
             }
@@ -290,9 +286,6 @@ function getRealtimeArrivals(stop, now, realtimeEntities, diagnostics = {}) {
     diagnostics.returnedRoutes = selectedArrivals.map(item =>
         item.route.route_short_name || item.routeId
     );
-    diagnostics.pastPredictionsReturned = selectedArrivals.filter(item =>
-        item.departure < now
-    ).length;
     diagnostics.returnedArrivals = selectedArrivals.map(item => ({
         route: item.route.route_short_name || item.routeId,
         tripId: item.stopTime.trip_id,
@@ -377,8 +370,6 @@ function createApp() {
                 `timed updates=${diagnostics.timedStopUpdates}, ` +
                 `predictions within +/-2 hours=${diagnostics.predictionsInWindow}, ` +
                 `upcoming predictions within 2 hours=${diagnostics.upcomingPredictions}, ` +
-                `recent past predictions within 5 minutes=${diagnostics.recentPastPredictions}, ` +
-                `past predictions returned=${diagnostics.pastPredictionsReturned}, ` +
                 `service calendar available=${diagnostics.serviceCalendarAvailable}, ` +
                 `scheduled fallback predictions=${diagnostics.scheduledFallbackPredictions}, ` +
                 `past predictions=[${diagnostics.pastDepartures.map(item =>
