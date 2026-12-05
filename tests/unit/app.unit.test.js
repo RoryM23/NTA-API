@@ -5,11 +5,17 @@ const path = require('path');
 const nock = require('nock');
 const { compareDepartures } = require('../live/compareDepartures');
 
+jest.mock('../../storageManager', () => ({
+    ...jest.requireActual('../../storageManager'),
+    prepareStorage: jest.fn().mockResolvedValue(),
+    checkSpace: jest.fn().mockResolvedValue()
+}));
 jest.mock('../../config/config.json', () => ({ api_key: 'test-api-key' }), { virtual: true });
 
 const gtfsData = require('../../gtfsData');
 const gtfsUpdater = require('../../gtfsUpdater');
 const configLoader = require('../../configLoader');
+const storageManager = require('../../storageManager');
 const { createApp, getRealtimeArrivals, startServer } = require('../../app');
 
 function request(server, requestPath) {
@@ -642,6 +648,7 @@ describe('Server startup', () => {
         let server;
         try {
             server = await startServer({ port: 0, handleSignals: false, fileLogging: false });
+            expect(storageManager.prepareStorage).toHaveBeenCalledWith(config, 'startup');
             expect(performUpdate).not.toHaveBeenCalled();
             expect(startScheduler).toHaveBeenCalled();
             expect(gtfsData.getRoutes()[0].route_short_name).toBe('1');

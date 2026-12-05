@@ -127,7 +127,17 @@ project's `temp` directory; other GTFS datasets remain in memory. Allow enough
 free disk space for the downloaded archive, extracted files, backup and both the
 old and new indexes during an update. The index is rebuilt on startup and removed
 on a normal shutdown; an unclean termination can leave `gtfs-index-<pid>-*`
-directories in `temp`. Remove only those belonging to stopped processes. Code calling
+directories in `temp`. At startup and before updates, the app removes recognized
+index caches and partial downloads only when their owning process is no longer
+running. It leaves active caches, backups, and directories with unexpected contents
+untouched. Completed downloads and extracted files left by an interrupted update
+are not removed by this startup cleanup because their ownership cannot be verified.
+It reports available disk space and warns if a rough estimate based on the current
+feed suggests insufficient space, or less than 10% remains; the operation still
+proceeds. The estimate allows six times the current stop-times file for the new
+index and, for updates, space for downloaded, extracted, backed-up and staged files.
+It is not a guarantee, especially if the feed grows or SQLite needs extra temporary
+space. Code calling
 `getStopTimes()` still loads all stop times into memory; use indexed lookups or
 `getRecordCounts()` instead.
 

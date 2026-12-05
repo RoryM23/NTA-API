@@ -16,6 +16,7 @@ const gtfsData = require('./gtfsData');
 const path = require('path');
 const fs = require('fs');
 const cron = require('node-cron');
+const storageManager = require('./storageManager');
 
 /**
  * Perform complete GTFS update workflow
@@ -59,6 +60,7 @@ async function performUpdate(config) {
     let backupHasFiles = false;
     
     try {
+        await storageManager.prepareStorage(config, 'update');
         // Step 1: Download zip file
         d = Date.now();
         console.log(`${Date(d)}: -I- Step 1/7: Downloading GTFS data`);
@@ -167,6 +169,7 @@ async function performUpdate(config) {
             console.log(`${Date(d)}: -I- Previous data counts - Routes: ${previousCounts.routes}, Stops: ${previousCounts.stops}, Stop Times: ${previousCounts.stop_times}, Trips: ${previousCounts.trips}`);
             
             // Reload data from new files
+            await storageManager.checkSpace(config, 'startup');
             gtfsData.loadGTFSData(config.gtfs_directory);
             
             // Get new data counts

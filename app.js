@@ -7,6 +7,7 @@ const gtfsUpdater = require('./gtfsUpdater');
 const configLoader = require('./configLoader');
 const { validateGTFSFiles } = require('./fileManager');
 const { enableFileLogging, flushFileLogging } = require('./logger');
+const storageManager = require('./storageManager');
 
 const REALTIME_URL = 'https://api.nationaltransport.ie/gtfsr/v2/gtfsr?format=json';
 const ARRIVAL_WINDOW_MS = 2 * 60 * 60 * 1000;
@@ -443,6 +444,7 @@ async function startServer(options = {}) {
         }
     }
 
+    await storageManager.prepareStorage(updateConfig, 'startup');
     let localFeed = await loadLocalGTFSIfValid(updateConfig.gtfs_directory);
     let updateResult = null;
 

@@ -7,6 +7,11 @@
 
 const fs = require('fs');
 const path = require('path');
+jest.mock('../../storageManager', () => ({
+    ...jest.requireActual('../../storageManager'),
+    prepareStorage: jest.fn().mockResolvedValue(),
+    checkSpace: jest.fn().mockResolvedValue()
+}));
 const {
     startUpdateScheduler,
     stopUpdateScheduler,

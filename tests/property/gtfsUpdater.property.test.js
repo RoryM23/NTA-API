@@ -9,6 +9,11 @@ const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const AdmZip = require('adm-zip');
+jest.mock('../../storageManager', () => ({
+    ...jest.requireActual('../../storageManager'),
+    prepareStorage: jest.fn().mockResolvedValue(),
+    checkSpace: jest.fn().mockResolvedValue()
+}));
 const { performUpdate } = require('../../gtfsUpdater');
 const gtfsData = require('../../gtfsData');
 

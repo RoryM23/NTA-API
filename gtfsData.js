@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const Database = require('better-sqlite3');
 const { forEachCsvRow, parseCsvFile } = require('./csvParser');
+const { INDEX_CACHE_ROOT } = require('./storageManager');
 
 // In-memory data structures
 let stopTimesDatabase = null;
@@ -48,7 +49,7 @@ process.once('exit', () => {
 });
 
 function buildStopTimesIndex(filePath) {
-    const cacheRoot = path.join(__dirname, 'temp');
+    const cacheRoot = INDEX_CACHE_ROOT;
     fs.mkdirSync(cacheRoot, { recursive: true });
     const directory = fs.mkdtempSync(path.join(cacheRoot, `gtfs-index-${process.pid}-`));
     let database;

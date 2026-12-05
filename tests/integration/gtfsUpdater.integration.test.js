@@ -10,8 +10,14 @@ const path = require('path');
 const http = require('http');
 const express = require('express');
 const AdmZip = require('adm-zip');
+jest.mock('../../storageManager', () => ({
+    ...jest.requireActual('../../storageManager'),
+    prepareStorage: jest.fn().mockResolvedValue(),
+    checkSpace: jest.fn().mockResolvedValue()
+}));
 const { performUpdate } = require('../../gtfsUpdater');
 const gtfsData = require('../../gtfsData');
+const storageManager = require('../../storageManager');
 
 describe('GTFS Updater - Integration Tests', () => {
     const testTempDir = path.join(__dirname, '..', '..', 'temp', 'integration-test');
@@ -186,6 +192,8 @@ describe('GTFS Updater - Integration Tests', () => {
             const result = await performUpdate(config);
             
             // Verify update status
+            expect(storageManager.prepareStorage).toHaveBeenCalledWith(config, 'update');
+            expect(storageManager.checkSpace).toHaveBeenCalledWith(config, 'startup');
             expect(result.status).toBe('success');
             expect(result.filesUpdated).toEqual(['routes.txt', 'stops.txt', 'stop_times.txt', 'trips.txt']);
             expect(result.recordCounts).toBeDefined();
