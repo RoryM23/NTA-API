@@ -280,6 +280,24 @@ npm run format
 npm run check
 ```
 
+### Compare Live Departures
+
+The regular suite includes a recorded TFI stop 7392 regression. To compare the
+running API with the current TFI website, start the app separately, then run:
+
+```bash
+npm run test:live
+```
+
+This requires internet access and Google Chrome. Set `TFI_CHROMIUM_PATH` to an
+installed Chromium-compatible browser executable to use another browser. The
+check connects only to the local API on port `3000` (or `PORT`, if set), and
+compares the first three departures in order, including destination, realtime
+status and departure time. Times may differ by up to one minute to allow for
+requests made at slightly different instants. It fails on mismatches, missing
+departures or unavailable services; live predictions can change between
+requests, so retry a mismatch before investigating it.
+
 ### Run Property-Based Tests Only
 
 ```bash

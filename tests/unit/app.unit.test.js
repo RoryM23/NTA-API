@@ -2,6 +2,8 @@ const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const nock = require('nock');
+const { compareDepartures } = require('../live/compareDepartures');
 
 jest.mock('../../config/config.json', () => ({ api_key: 'test-api-key' }), { virtual: true });
 
@@ -75,6 +77,66 @@ describe('Express API', () => {
 });
 
 describe('Realtime stop arrivals', () => {
+    test('the stop API returns the three departures observed on TFI', async () => {
+        let isolatedData;
+        let isolatedCreateApp;
+        jest.isolateModules(() => {
+            isolatedData = require('../../gtfsData');
+            isolatedCreateApp = require('../../app').createApp;
+        });
+        const stopId = '8220DB007392';
+        const routes = {
+            C2: 'Adamstown Station',
+            C4: 'Maynooth',
+            C1: 'Adamstown Station',
+            C3: 'Maynooth',
+            52: 'Leixlip Intel'
+        };
+        const spies = [
+            jest.spyOn(isolatedData, 'findStopsByCode').mockReturnValue([{ stop_id: stopId }]),
+            jest.spyOn(isolatedData, 'findTripById')
+                .mockImplementation(id => ({ route_id: id, trip_headsign: routes[id] })),
+            jest.spyOn(isolatedData, 'findRouteById')
+                .mockImplementation(id => ({ route_short_name: id })),
+            jest.spyOn(isolatedData, 'findStopTimesByTripId').mockReturnValue([]),
+            jest.spyOn(isolatedData, 'findStopTimesByStopId').mockReturnValue([]),
+            jest.spyOn(isolatedData, 'getActiveServiceIds').mockReturnValue(null)
+        ];
+        const now = Date.now();
+        const predictions = [
+            ['C2', -47], ['C4', 663], ['C1', 1285], ['C3', 1378], ['52', 1588]
+        ].map(([route, offset]) => ({
+            trip_update: {
+                trip: { trip_id: route },
+                stop_time_update: [{
+                    stop_id: stopId,
+                    departure: { time: Math.floor(now / 1000) + offset }
+                }]
+            }
+        }));
+        const upstream = nock('https://api.nationaltransport.ie')
+            .get('/gtfsr/v2/gtfsr')
+            .query({ format: 'json' })
+            .reply(200, { entity: predictions });
+        const server = isolatedCreateApp().listen(0, '127.0.0.1');
+
+        try {
+            await new Promise(resolve => server.once('listening', resolve));
+            const result = await request(server, '/stops/7392');
+            expect(result.status).toBe(200);
+            expect(compareDepartures([
+                { route: 'C4', destination: 'Maynooth', departure: '11 mins' },
+                { route: 'C1', destination: 'Adamstown Station', departure: '21 mins' },
+                { route: 'C3', destination: 'Maynooth', departure: '22 mins' }
+            ], result.body)).toEqual([]);
+            expect(upstream.isDone()).toBe(true);
+        } finally {
+            await new Promise(resolve => server.close(resolve));
+            spies.forEach(spy => spy.mockRestore());
+            nock.cleanAll();
+        }
+    });
+
     test('matches the next three observed departures at stop 7392, excluding a past prediction', () => {
         const now = new Date('2026-12-05T12:47:16.642Z');
         const stopId = '8220DB007392';
