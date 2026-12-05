@@ -681,4 +681,49 @@ describe('Server startup', () => {
             fs.rmSync(testDirectory, { recursive: true, force: true });
         }
     });
+
+    test('does not retry the same downloaded feed after an initial indexing failure', async () => {
+        const testDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'nta-startup-index-failure-'));
+        const config = {
+            enabled: true,
+            url: 'https://example.test/gtfs.zip',
+            schedule_interval_hours: 24,
+            retry_attempts: 0,
+            retry_delay_seconds: 0,
+            gtfs_directory: path.join(testDirectory, 'GTFS'),
+            temp_directory: path.join(testDirectory, 'temp'),
+            backup_directory: path.join(testDirectory, 'temp', 'backup')
+        };
+        const loadConfig = jest.spyOn(configLoader, 'loadGTFSUpdateConfig').mockReturnValue(config);
+        const performUpdate = jest.spyOn(gtfsUpdater, 'performUpdate').mockImplementation(async () => {
+            fs.mkdirSync(config.gtfs_directory);
+            fs.writeFileSync(path.join(config.gtfs_directory, 'routes.txt'),
+                'route_id,route_short_name,route_long_name,route_type\nR1,1,Route One,3\n');
+            fs.writeFileSync(path.join(config.gtfs_directory, 'stops.txt'),
+                'stop_id,stop_name,stop_lat,stop_lon\nS1,Stop One,53.0,-6.0\n');
+            fs.writeFileSync(path.join(config.gtfs_directory, 'stop_times.txt'),
+                'trip_id,arrival_time,departure_time,stop_id,stop_sequence\nT1,10:00:00,10:00:00,S1,1\n');
+            fs.writeFileSync(path.join(config.gtfs_directory, 'trips.txt'),
+                'route_id,service_id,trip_id\nR1,WK,T1\n');
+            return {
+                status: 'failed',
+                error: { message: 'simulated index failure', retainedDownloadedFiles: true }
+            };
+        });
+        const loadData = jest.spyOn(gtfsData, 'loadGTFSData');
+        const startScheduler = jest.spyOn(gtfsUpdater, 'startUpdateScheduler').mockImplementation(() => {});
+
+        try {
+            await expect(startServer({ port: 0, handleSignals: false, fileLogging: false }))
+                .rejects.toThrow(/Startup update error: simulated index failure/);
+            expect(loadData).not.toHaveBeenCalled();
+            expect(startScheduler).not.toHaveBeenCalled();
+        } finally {
+            loadConfig.mockRestore();
+            performUpdate.mockRestore();
+            loadData.mockRestore();
+            startScheduler.mockRestore();
+            fs.rmSync(testDirectory, { recursive: true, force: true });
+        }
+    });
 });

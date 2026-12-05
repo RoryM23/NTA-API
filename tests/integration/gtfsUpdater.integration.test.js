@@ -108,6 +108,53 @@ describe('GTFS Updater - Integration Tests', () => {
     });
     
     describe('End-to-end update test', () => {
+        test('retains the downloaded feed when indexing fails with no backup', async () => {
+            for (const fileName of ['routes.txt', 'stops.txt', 'stop_times.txt', 'trips.txt']) {
+                fs.unlinkSync(path.join(testGtfsDir, fileName));
+            }
+            const zip = new AdmZip(createValidGTFSZip('v2'));
+            zip.addFile('calendar.txt', Buffer.from(
+                'service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n' +
+                'S1,1,1,1,1,1,1,1,20260101,20261231\n'
+            ));
+            zip.addFile('calendar_dates.txt', Buffer.from(
+                'service_id,date,exception_type\nS1,20261225,2\n'
+            ));
+            const { server, port } = await startMockServer((req, res) => res.send(zip.toBuffer()));
+            mockServer = server;
+            const loadSpy = jest.spyOn(gtfsData, 'loadGTFSData').mockImplementation(() => {
+                throw new Error('simulated index failure');
+            });
+
+            try {
+                const result = await performUpdate({
+                    enabled: true,
+                    url: `http://localhost:${port}/gtfs.zip`,
+                    schedule_interval_hours: 24,
+                    retry_attempts: 0,
+                    retry_delay_seconds: 1,
+                    gtfs_directory: testGtfsDir,
+                    temp_directory: testTempDir,
+                    backup_directory: testBackupDir
+                });
+                expect(result.status).toBe('failed');
+                expect(result.error).toEqual(expect.objectContaining({
+                    phase: 'reload',
+                    retainedDownloadedFiles: true,
+                    message: expect.stringContaining('simulated index failure')
+                }));
+                expect(loadSpy).toHaveBeenCalledTimes(1);
+                for (const fileName of [
+                    'routes.txt', 'stops.txt', 'stop_times.txt', 'trips.txt',
+                    'calendar.txt', 'calendar_dates.txt'
+                ]) {
+                    expect(fs.existsSync(path.join(testGtfsDir, fileName))).toBe(true);
+                }
+            } finally {
+                loadSpy.mockRestore();
+            }
+        }, 15000);
+
         test('should complete full update cycle successfully', async () => {
             // Start mock server with valid GTFS zip (v2)
             const { server, port } = await startMockServer((req, res) => {

@@ -466,6 +466,8 @@ async function startServer(options = {}) {
 
         if (updateResult.status === 'success') {
             localFeed = { valid: true };
+        } else if (updateResult.error && updateResult.error.retainedDownloadedFiles) {
+            localFeed = { valid: false, error: 'Downloaded GTFS files could not be loaded.' };
         } else {
             localFeed = await loadLocalGTFSIfValid(updateConfig.gtfs_directory);
         }

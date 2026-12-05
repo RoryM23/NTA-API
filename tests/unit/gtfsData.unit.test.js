@@ -71,6 +71,54 @@ describe('GTFS Data Module - Unit Tests', () => {
             expect(gtfsData.getRecordCounts()).toEqual(previousCounts);
         });
 
+        test('removes SQLite sidecars after an indexing failure', () => {
+            createValidGTFSFiles(testDataDir);
+            fs.writeFileSync(path.join(testDataDir, 'stop_times.txt'),
+                'trip_id,arrival_time,departure_time,stop_id,stop_sequence\nT2,09:00:00,09:00:00,,1\n');
+            const unlink = fs.unlinkSync;
+            let cacheDirectory;
+            const unlinkSpy = jest.spyOn(fs, 'unlinkSync').mockImplementation(filePath => {
+                if (path.basename(filePath) === 'stop-times.sqlite') {
+                    cacheDirectory = path.dirname(filePath);
+                    fs.writeFileSync(`${filePath}-journal`, 'leftover journal');
+                }
+                return unlink(filePath);
+            });
+
+            try {
+                expect(() => gtfsData.loadGTFSData(testDataDir)).toThrow(/missing required field stop_id/);
+                expect(cacheDirectory).toBeDefined();
+                expect(fs.existsSync(cacheDirectory)).toBe(false);
+            } finally {
+                unlinkSpy.mockRestore();
+            }
+        });
+
+        test('reports the original indexing error when cache cleanup also fails', () => {
+            createValidGTFSFiles(testDataDir);
+            fs.writeFileSync(path.join(testDataDir, 'stop_times.txt'),
+                'trip_id,arrival_time,departure_time,stop_id,stop_sequence\nT2,09:00:00,09:00:00,,1\n');
+            const rmdir = fs.rmdirSync;
+            let cacheDirectory;
+            const rmdirSpy = jest.spyOn(fs, 'rmdirSync').mockImplementation(directory => {
+                if (path.basename(directory).startsWith(`gtfs-index-${process.pid}-`)) {
+                    cacheDirectory = directory;
+                    throw new Error('injected cleanup failure');
+                }
+                return rmdir(directory);
+            });
+            const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+            try {
+                expect(() => gtfsData.loadGTFSData(testDataDir)).toThrow(/missing required field stop_id/);
+                expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('injected cleanup failure'));
+            } finally {
+                rmdirSpy.mockRestore();
+                errorSpy.mockRestore();
+                if (cacheDirectory) rmdir(cacheDirectory);
+            }
+        });
+
         test('should index every stop that shares a stop code', () => {
             createValidGTFSFiles(testDataDir);
             writeCSV(path.join(testDataDir, 'stops.txt'), [

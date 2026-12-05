@@ -116,6 +116,10 @@ At startup, the service validates and loads the local GTFS feed first. If it is
 missing or invalid and GTFS auto-updates are enabled, it downloads and loads a
 fresh feed before opening the API port. If the download fails, valid local data
 is used as a fallback; without any usable feed, startup stops with an error.
+If loading a freshly downloaded feed fails and there was no previous backup,
+the downloaded files are retained for the next start, and the same feed is not
+immediately indexed again. Check the original load error and any separate cache
+cleanup warning in the logs.
 
 Downloads and ZIP entries are streamed, and updates extract only the GTFS files
 the app uses. Stop times are indexed in a disk-backed SQLite cache under the

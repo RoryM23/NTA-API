@@ -25,9 +25,15 @@ let tripsById = new Map();
 let stopTimesCacheDirectory = null;
 
 function removeStopTimesCache(database, directory) {
-    if (!database) return;
-    database.close();
-    fs.unlinkSync(path.join(directory, 'stop-times.sqlite'));
+    if (database) database.close();
+    for (const suffix of ['', '-journal', '-wal', '-shm']) {
+        const filePath = path.join(directory, `stop-times.sqlite${suffix}`);
+        try {
+            fs.unlinkSync(filePath);
+        } catch (error) {
+            if (error.code !== 'ENOENT') throw error;
+        }
+    }
     fs.rmdirSync(directory);
 }
 
@@ -77,11 +83,11 @@ function buildStopTimesIndex(filePath) {
         })();
         return { database, directory, count };
     } catch (error) {
-        if (database) {
-            database.close();
-            fs.unlinkSync(path.join(directory, 'stop-times.sqlite'));
+        try {
+            removeStopTimesCache(database, directory);
+        } catch (cleanupError) {
+            console.error(`Failed to remove GTFS stop-time cache ${directory}: ${cleanupError.message}`);
         }
-        fs.rmdirSync(directory);
         throw error;
     }
 }

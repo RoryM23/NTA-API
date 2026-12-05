@@ -56,6 +56,7 @@ async function performUpdate(config) {
     const extractPath = path.join(config.temp_directory, 'extracted');
     let downloadResult = null;
     let backupCreated = false;
+    let backupHasFiles = false;
     
     try {
         // Step 1: Download zip file
@@ -132,6 +133,7 @@ async function performUpdate(config) {
         }
         
         backupCreated = true;
+        backupHasFiles = backupResult.backedUpFiles.length > 0;
         d = Date.now();
         console.log(`${Date(d)}: -I- Step 4/7: Backup completed successfully`);
         
@@ -188,26 +190,29 @@ async function performUpdate(config) {
             // Data reload failed - attempt rollback
             d = Date.now();
             console.log(`${Date(d)}: -E- Data reload failed: ${reloadError.message}`);
-            console.log(`${Date(d)}: -I- Attempting rollback to restore previous files and data`);
-            
-            const rollbackResult = await rollback(config.backup_directory, config.gtfs_directory);
-            
-            if (rollbackResult.success) {
-                d = Date.now();
-                console.log(`${Date(d)}: -I- Files rolled back successfully`);
-                
-                // Attempt to reload previous data
-                try {
-                    gtfsData.loadGTFSData(config.gtfs_directory);
+            if (backupHasFiles) {
+                console.log(`${Date(d)}: -I- Attempting rollback to restore previous files and data`);
+                const rollbackResult = await rollback(config.backup_directory, config.gtfs_directory);
+
+                if (rollbackResult.success) {
                     d = Date.now();
-                    console.log(`${Date(d)}: -I- Previous data restored successfully`);
-                } catch (restoreError) {
+                    console.log(`${Date(d)}: -I- Files rolled back successfully`);
+
+                    // Attempt to reload previous data
+                    try {
+                        gtfsData.loadGTFSData(config.gtfs_directory);
+                        d = Date.now();
+                        console.log(`${Date(d)}: -I- Previous data restored successfully`);
+                    } catch (restoreError) {
+                        d = Date.now();
+                        console.log(`${Date(d)}: -E- Failed to restore previous data: ${restoreError.message}`);
+                    }
+                } else {
                     d = Date.now();
-                    console.log(`${Date(d)}: -E- Failed to restore previous data: ${restoreError.message}`);
+                    console.log(`${Date(d)}: -E- Rollback failed: ${rollbackResult.error.message}`);
                 }
             } else {
-                d = Date.now();
-                console.log(`${Date(d)}: -E- Rollback failed: ${rollbackResult.error.message}`);
+                console.log(`${Date(d)}: -W- No previous files were backed up; retaining the downloaded GTFS files`);
             }
             
             throw {
@@ -275,6 +280,9 @@ async function performUpdate(config) {
             phase: error.phase || 'unknown',
             stack: error.stack || (error.originalError && error.originalError.stack)
         };
+        if (updateStatus.error.phase === 'reload' && !backupHasFiles) {
+            updateStatus.error.retainedDownloadedFiles = true;
+        }
         
         d = Date.now();
         console.log(`${Date(d)}: -E- ========================================`);
@@ -287,7 +295,7 @@ async function performUpdate(config) {
         }
         
         // Perform rollback if backup was created and error occurred during/after file replacement
-        if (backupCreated && (updateStatus.error.phase === 'replace' || updateStatus.error.phase === 'reload')) {
+        if (backupCreated && backupHasFiles && (updateStatus.error.phase === 'replace' || updateStatus.error.phase === 'reload')) {
             // Only rollback if we haven't already done so in the reload error handler
             if (updateStatus.error.phase === 'replace') {
                 d = Date.now();
@@ -315,7 +323,11 @@ async function performUpdate(config) {
         }
         
         d = Date.now();
-        console.log(`${Date(d)}: -E- Existing GTFS data retained`);
+        if (updateStatus.error.retainedDownloadedFiles) {
+            console.log(`${Date(d)}: -E- Downloaded GTFS files retained, but could not be loaded`);
+        } else {
+            console.log(`${Date(d)}: -E- Existing GTFS data retained`);
+        }
         console.log(`${Date(d)}: -E- ========================================`);
         
         return updateStatus;
