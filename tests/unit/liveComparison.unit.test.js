@@ -15,6 +15,7 @@ describe('Live TFI comparison', () => {
 
     test('accepts matching departures with a one-minute countdown difference', () => {
         expect(compareDepartures(site, api)).toEqual([]);
+        expect(compareDepartures(site, [...api, { stop_name: 'Aston Quay' }])).toEqual([]);
     });
 
     test('reports differences in ordering, destination, time and realtime status', () => {
@@ -36,6 +37,7 @@ describe('Live TFI comparison', () => {
     test('rejects incomplete or malformed responses and unknown time formats', () => {
         expect(() => compareDepartures(site, api.slice(0, 2))).toThrow(/three/);
         expect(() => compareDepartures(site, [api[0], api[1], '12:47'])).toThrow(/three/);
+        expect(() => compareDepartures(site, [...api, { stop_name: 7392 }])).toThrow(/three/);
         const invalid = api.map(item => typeof item === 'string' ? item : { ...item });
         invalid[0].mins_to_departure = 'soon';
         expect(compareDepartures(site, invalid).join('\n')).toMatch(/unrecognized time/);

@@ -389,12 +389,14 @@ function createApp() {
             if (items.length === 0) {
                 return res.status(202).json({
                     message: 'No realtime arrivals within two hours of the current time',
-                    stop_code: req.params.code
+                    stop_code: req.params.code,
+                    stop_name: stops[0].stop_name
                 });
             }
 
             const response = [...items];
             response.push(new Date().toISOString().slice(11, 16));
+            response.push({ stop_name: stops[0].stop_name });
             return res.json(response);
         } catch (error) {
             return next(error);

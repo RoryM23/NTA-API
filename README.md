@@ -173,15 +173,17 @@ GET /stops/:code
 ```
 
 Returns information about a specific stop by its stop code.
-The response contains up to three arrivals within two hours. Stop-specific
+The response contains up to three arrivals within two hours. The requested
+stop's name comes from the first GTFS stop matching the code. If there are no
+arrivals, the 202 response includes `stop_code` and `stop_name`. Stop-specific
 realtime predictions that have already departed are excluded. When a
 realtime prediction is missing, GTFS trips active on that service date are
 included as scheduled fallbacks (`real_time: false`) only if their scheduled
 departure has not passed. This requires `calendar.txt` or `calendar_dates.txt`
 from the GTFS feed. Separate trips on the same route can both be returned;
 duplicate records for the same trip and service date are collapsed to the
-earliest departure. When three arrivals are returned, the fourth array entry is
-the current time as a plain `HH:MM` string for the device client.
+earliest departure. The arrivals are followed by the current time as a plain
+`HH:MM` string and a single metadata object such as `{"stop_name":"Aston Quay"}`.
 
 **Example:**
 ```bash

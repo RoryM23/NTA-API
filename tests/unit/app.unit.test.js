@@ -93,7 +93,10 @@ describe('Realtime stop arrivals', () => {
             52: 'Leixlip Intel'
         };
         const spies = [
-            jest.spyOn(isolatedData, 'findStopsByCode').mockReturnValue([{ stop_id: stopId }]),
+            jest.spyOn(isolatedData, 'findStopsByCode').mockReturnValue([
+                { stop_id: stopId, stop_name: 'Aston Quay' },
+                { stop_id: 'SECOND', stop_name: 'Second Platform' }
+            ]),
             jest.spyOn(isolatedData, 'findTripById')
                 .mockImplementation(id => ({ route_id: id, trip_headsign: routes[id] })),
             jest.spyOn(isolatedData, 'findRouteById')
@@ -109,7 +112,7 @@ describe('Realtime stop arrivals', () => {
             trip_update: {
                 trip: { trip_id: route },
                 stop_time_update: [{
-                    stop_id: stopId,
+                    stop_id: route === 'C1' ? 'SECOND' : stopId,
                     departure: { time: Math.floor(now / 1000) + offset }
                 }]
             }
@@ -124,11 +127,54 @@ describe('Realtime stop arrivals', () => {
             await new Promise(resolve => server.once('listening', resolve));
             const result = await request(server, '/stops/7392');
             expect(result.status).toBe(200);
+            expect(isolatedData.findStopsByCode).toHaveBeenCalledWith('7392');
+            expect(result.body.slice(0, 3).every(item => !('stop_name' in item))).toBe(true);
+            expect(result.body[3]).toMatch(/^\d{2}:\d{2}$/);
+            expect(result.body[4]).toEqual({ stop_name: 'Aston Quay' });
+            expect(result.body).toHaveLength(5);
             expect(compareDepartures([
                 { route: 'C4', destination: 'Maynooth', departure: '11 mins' },
                 { route: 'C1', destination: 'Adamstown Station', departure: '21 mins' },
                 { route: 'C3', destination: 'Maynooth', departure: '22 mins' }
             ], result.body)).toEqual([]);
+            expect(upstream.isDone()).toBe(true);
+        } finally {
+            await new Promise(resolve => server.close(resolve));
+            spies.forEach(spy => spy.mockRestore());
+            nock.cleanAll();
+        }
+    });
+
+    test('the stop API includes the stop name when no arrivals are available', async () => {
+        let isolatedData;
+        let isolatedCreateApp;
+        jest.isolateModules(() => {
+            isolatedData = require('../../gtfsData');
+            isolatedCreateApp = require('../../app').createApp;
+        });
+        const spies = [
+            jest.spyOn(isolatedData, 'findStopsByCode').mockReturnValue([
+                { stop_id: 'S1', stop_name: 'Main Street' },
+                { stop_id: 'S2', stop_name: 'Other Platform' }
+            ]),
+            jest.spyOn(isolatedData, 'findStopTimesByStopId').mockReturnValue([]),
+            jest.spyOn(isolatedData, 'getActiveServiceIds').mockReturnValue(null)
+        ];
+        const upstream = nock('https://api.nationaltransport.ie')
+            .get('/gtfsr/v2/gtfsr')
+            .query({ format: 'json' })
+            .reply(200, { entity: [] });
+        const server = isolatedCreateApp().listen(0, '127.0.0.1');
+
+        try {
+            await new Promise(resolve => server.once('listening', resolve));
+            const result = await request(server, '/stops/7392');
+            expect(result.status).toBe(202);
+            expect(result.body).toEqual({
+                message: 'No realtime arrivals within two hours of the current time',
+                stop_code: '7392',
+                stop_name: 'Main Street'
+            });
             expect(upstream.isDone()).toBe(true);
         } finally {
             await new Promise(resolve => server.close(resolve));

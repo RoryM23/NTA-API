@@ -25,9 +25,11 @@ function parseClock(value) {
 function compareDepartures(site, api) {
     if (!Array.isArray(site) || site.length !== 3 ||
         site.some(item => !item || typeof item !== 'object' || Array.isArray(item)) ||
-        !Array.isArray(api) || api.length < 3 || api.length > 4 ||
+        !Array.isArray(api) || api.length < 3 || api.length > 5 ||
         api.slice(0, 3).some(item => !item || typeof item !== 'object' || Array.isArray(item)) ||
-        api.slice(3).some(item => typeof item !== 'string')) {
+        (api.length >= 4 && typeof api[3] !== 'string') ||
+        (api.length === 5 && (!api[4] || typeof api[4] !== 'object' ||
+            Array.isArray(api[4]) || typeof api[4].stop_name !== 'string'))) {
         throw new Error('Expected three TFI departures and three API departures');
     }
 
