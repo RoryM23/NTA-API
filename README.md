@@ -124,25 +124,32 @@ cleanup warning in the logs.
 Downloads and ZIP entries are streamed, and updates extract only the GTFS files
 the app uses. Stop times are indexed in a disk-backed SQLite cache under the
 project's `temp` directory; other GTFS datasets remain in memory. Allow enough
-free disk space for the downloaded archive, extracted files, backup and both the
-old and new indexes during an update. A completed stop-time index is retained in
-`temp/persistent` and reused when its source file's SHA-256 hash and index version
+free disk space for the downloaded archive, extracted files and both the old and
+new indexes during an update. Backup and staging files use hard links on supported
+filesystems, avoiding duplicate feed data; cross-filesystem or unsupported links
+fall back to copying. Do not edit the active GTFS files in place during an update:
+the backup shares their contents until replacement completes. A completed
+stop-time index is retained in `temp/persistent` and reused when its source file's
+SHA-256 hash and index version
 match and SQLite's quick check succeeds. Startup still validates the GTFS files
 and reads the stop-times file to calculate its hash; changed or invalid indexes
 are rebuilt. Persistent indexes and active per-process copies are hard links to
 the same file, so they do not consume duplicate space. Filesystems without hard
-link support fall back to rebuilding the temporary index, with a warning.
+link support fall back to rebuilding the temporary index, with a warning. The
+compact index format is rebuilt once after upgrading. If that rebuild runs out of
+space, a valid matching older index is retained and used with a warning.
 An unclean termination can leave `gtfs-index-<pid>-*` directories in `temp`.
 At startup and before updates, the app removes recognized
-index caches and partial downloads only when their owning process is no longer
-running. It leaves active caches, backups, and directories with unexpected contents
-untouched. Completed downloads and extracted files left by an interrupted update
-are not removed by this startup cleanup because their ownership cannot be verified.
+index caches, partial downloads, and recognized per-process update directories
+only when their owning process is no longer running. It leaves active caches,
+backups, and directories with unexpected contents untouched. Older unattributed
+completed downloads and extracted files are not removed automatically.
 It reports available disk space and warns if a rough estimate based on the current
 feed suggests insufficient space, or less than 10% remains; the operation still
 proceeds. Startup estimates assume an index rebuild even if the cached index can
 be reused. The estimate allows six times the current stop-times file for the new
-index and, for updates, space for downloaded, extracted, backed-up and staged files.
+index and, for updates, space for downloaded, extracted, backed-up and staged files
+even where hard links may reduce actual usage.
 It is not a guarantee, especially if the feed grows or SQLite needs extra temporary
 space. Code calling
 `getStopTimes()` still loads all stop times into memory; use indexed lookups or
@@ -222,10 +229,10 @@ Returns the process status and counts of loaded GTFS records.
 1. **Scheduled Download**: Every 24 hours (configurable), the system downloads the latest GTFS data
 2. **Extraction**: The zip file is extracted to a temporary directory
 3. **Validation**: All required files are checked for presence and valid CSV structure
-4. **Backup**: Current GTFS files are backed up before replacement
+4. **Backup**: Current GTFS files are backed up in a dedicated update directory
 5. **Atomic Replacement**: All four GTFS files are replaced atomically (all or nothing)
 6. **Data Reload**: New data is parsed and loaded into memory
-7. **Cleanup**: Temporary files and backups are removed
+7. **Cleanup**: This update's temporary files and backup are removed
 8. **Logging**: Each step is logged with timestamps and status
 
 ### Manual Update Trigger
@@ -240,10 +247,16 @@ gtfsUpdater.triggerUpdate();
 ### Update Safety Features
 
 - **Validation Before Replacement**: Files are validated before any changes are made
-- **Automatic Rollback**: If any step fails, the system rolls back to the previous state
+- **Automatic Rollback**: A replacement or reload failure triggers an attempt to restore the previous state
 - **Zero Downtime**: API continues serving requests during updates
 - **Data Integrity**: Atomic file operations prevent partial updates
 - **Error Recovery**: Failed updates preserve existing data and log detailed errors
+
+If rollback or reloading the restored feed fails, the update's backup directory is
+retained and its path is logged for manual recovery. Interrupted updates can also
+leave backups or `.previous_*` directories; these are not automatically deleted.
+Replacement refuses to remove unrelated or non-regular files in the GTFS directory.
+Run only one updater process per GTFS directory.
 
 ## Logging
 
@@ -251,6 +264,9 @@ Application startup creates `logs/` if needed and appends logs to
 `logs/logs.txt`, while continuing to write them to stdout/stderr. Ensure the
 process has permission to write to the project directory. All application logs
 use an ISO-8601 UTC timestamp and a consistent severity label:
+
+The active log rotates at 10 MiB and retains three numbered backups. A log file
+already larger than the limit at upgrade is retained as a backup until it ages out.
 
 ```
 2026-12-04T12:00:00.000Z INFO Information message

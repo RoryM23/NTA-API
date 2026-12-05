@@ -337,6 +337,36 @@ describe('File Manager - Unit Tests', () => {
     });
     
     describe('Backup and restore operations', () => {
+        test.each([false, true])('restores updater backups with%s cross-device copy fallback', async crossDevice => {
+            const file = 'routes.txt';
+            const original = path.join(testSourceDir, file);
+            fs.writeFileSync(original, 'old');
+            const link = fs.linkSync;
+            const spy = jest.spyOn(fs, 'linkSync').mockImplementation((source, target) => {
+                if (crossDevice) {
+                    const error = new Error('cross-device link');
+                    error.code = 'EXDEV';
+                    throw error;
+                }
+                return link(source, target);
+            });
+            const warning = jest.spyOn(console, 'warn').mockImplementation(() => {});
+            try {
+                const backup = await backupFiles(testSourceDir, testBackupDir, { reuseSource: true });
+                expect(backup.success).toBe(true);
+                const backupPath = path.join(testBackupDir, file);
+                if (!crossDevice) expect(fs.statSync(backupPath).ino).toBe(fs.statSync(original).ino);
+                fs.writeFileSync(path.join(testTargetDir, file), 'new');
+                const result = await rollback(testBackupDir, testTargetDir, { reuseBackup: true });
+                expect(result.success).toBe(true);
+                expect(fs.readFileSync(path.join(testTargetDir, file), 'utf8')).toBe('old');
+                if (crossDevice) expect(warning).toHaveBeenCalledWith(expect.stringContaining('copying instead'));
+            } finally {
+                spy.mockRestore();
+                warning.mockRestore();
+            }
+        });
+
         test('should backup all GTFS files', async () => {
             // Create source files
             fs.writeFileSync(path.join(testSourceDir, 'routes.txt'), createValidGTFSFile('routes.txt'));
@@ -414,6 +444,48 @@ describe('File Manager - Unit Tests', () => {
     });
     
     describe('File replacement', () => {
+        test('refuses to delete unrelated target files', async () => {
+            for (const file of ['routes.txt', 'stops.txt', 'stop_times.txt', 'trips.txt']) {
+                fs.writeFileSync(path.join(testSourceDir, file), file);
+            }
+            fs.writeFileSync(path.join(testTargetDir, 'keep.txt'), 'keep');
+            const result = await replaceFiles(testSourceDir, testTargetDir, { reuseSource: true });
+            expect(result.success).toBe(false);
+            expect(result.error.message).toContain('unexpected files');
+            expect(fs.readFileSync(path.join(testTargetDir, 'keep.txt'), 'utf8')).toBe('keep');
+        });
+
+        test.each([false, true])('stages updater files using links or cross-device copies (cross-device: %s)', async crossDevice => {
+            for (const file of ['routes.txt', 'stops.txt', 'stop_times.txt', 'trips.txt']) {
+                fs.writeFileSync(path.join(testSourceDir, file), file);
+            }
+            const link = fs.linkSync;
+            const linkSpy = jest.spyOn(fs, 'linkSync').mockImplementation((source, target) => {
+                if (crossDevice) {
+                    const error = new Error('cross-device link');
+                    error.code = 'EXDEV';
+                    throw error;
+                }
+                return link(source, target);
+            });
+            const warning = jest.spyOn(console, 'warn').mockImplementation(() => {});
+            try {
+                const result = await replaceFiles(testSourceDir, testTargetDir, { reuseSource: true });
+                expect(result.success).toBe(true);
+                expect(linkSpy).toHaveBeenCalledTimes(4);
+                for (const file of ['routes.txt', 'stops.txt', 'stop_times.txt', 'trips.txt']) {
+                    const source = path.join(testSourceDir, file);
+                    const target = path.join(testTargetDir, file);
+                    expect(fs.readFileSync(target, 'utf8')).toBe(file);
+                    if (!crossDevice) expect(fs.statSync(target).ino).toBe(fs.statSync(source).ino);
+                }
+                if (crossDevice) expect(warning).toHaveBeenCalledWith(expect.stringContaining('copying instead'));
+            } finally {
+                linkSpy.mockRestore();
+                warning.mockRestore();
+            }
+        });
+
         test('should replace all GTFS files atomically', async () => {
             // Create source files
             const newContent = 'new content';

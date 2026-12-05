@@ -80,6 +80,23 @@ describe('GTFS storage preparation', () => {
         expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('unexpected contents'));
     });
 
+    test('cleans abandoned owned update directories but keeps active and unexpected data', async () => {
+        const make = (pid, suffix, file) => {
+            const directory = path.join(config.temp_directory, `update-${pid}-${suffix}`);
+            fs.mkdirSync(path.join(directory, 'downloads'), { recursive: true });
+            fs.writeFileSync(path.join(directory, 'downloads', file), 'data');
+            return directory;
+        };
+        const dead = make(10002, 'aaaaaa', 'GTFS_Realtime.zip');
+        const active = make(10001, 'bbbbbb', 'GTFS_Realtime.zip');
+        const unknown = make(10004, 'cccccc', 'keep.txt');
+        await prepareStorage(config, 'startup', cacheRoot);
+        expect(fs.existsSync(dead)).toBe(false);
+        expect(fs.existsSync(active)).toBe(true);
+        expect(fs.existsSync(unknown)).toBe(true);
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('unexpected contents'));
+    });
+
     test('warns when aggregated update space exceeds available disk space', async () => {
         fs.writeFileSync(path.join(config.gtfs_directory, 'stop_times.txt'), 'x'.repeat(100));
         fs.writeFileSync(path.join(config.gtfs_directory, 'routes.txt'), 'x'.repeat(50));

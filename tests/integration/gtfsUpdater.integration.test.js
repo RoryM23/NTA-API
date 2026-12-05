@@ -118,6 +118,52 @@ describe('GTFS Updater - Integration Tests', () => {
     });
     
     describe('End-to-end update test', () => {
+        test.each([false, true])('preserves pre-existing files and retains backup if rollback fails: %s', async failRollback => {
+            const existingBackup = path.join(testBackupDir, 'keep.txt');
+            const existingDownload = path.join(testDownloadDir, 'keep.txt');
+            fs.writeFileSync(existingBackup, 'backup');
+            fs.writeFileSync(existingDownload, 'download');
+            const { server, port } = await startMockServer((req, res) => res.send(createValidGTFSZip('v2')));
+            mockServer = server;
+            const load = gtfsData.loadGTFSData;
+            const loadSpy = jest.spyOn(gtfsData, 'loadGTFSData')
+                .mockImplementationOnce(() => { throw new Error('simulated reload failure'); })
+                .mockImplementation(load);
+            const rename = fs.renameSync;
+            const renameSpy = jest.spyOn(fs, 'renameSync').mockImplementation((source, target) => {
+                if (failRollback && path.basename(source).startsWith('.restore-')) {
+                    const error = new Error('simulated rollback failure');
+                    error.code = 'EACCES';
+                    throw error;
+                }
+                return rename(source, target);
+            });
+            try {
+                const result = await performUpdate({
+                    enabled: true, url: `http://localhost:${port}/gtfs.zip`,
+                    schedule_interval_hours: 24, retry_attempts: 0, retry_delay_seconds: 1,
+                    gtfs_directory: testGtfsDir, temp_directory: testTempDir, backup_directory: testBackupDir
+                });
+                expect(result.status).toBe('failed');
+                expect(result.error.phase).toBe('reload');
+                expect(fs.readFileSync(existingBackup, 'utf8')).toBe('backup');
+                expect(fs.readFileSync(existingDownload, 'utf8')).toBe('download');
+                const backups = fs.readdirSync(testBackupDir).filter(name => name.startsWith('update-'));
+                if (failRollback) {
+                    expect(backups).toHaveLength(1);
+                    expect(fs.readFileSync(path.join(testBackupDir, backups[0], 'routes.txt'), 'utf8'))
+                        .toBe(createValidGTFSFile('routes.txt', 'v1'));
+                } else {
+                    expect(backups).toHaveLength(0);
+                    expect(fs.readFileSync(path.join(testGtfsDir, 'routes.txt'), 'utf8'))
+                        .toBe(createValidGTFSFile('routes.txt', 'v1'));
+                }
+            } finally {
+                renameSpy.mockRestore();
+                loadSpy.mockRestore();
+            }
+        }, 15000);
+
         test('retains the downloaded feed when indexing fails with no backup', async () => {
             for (const fileName of ['routes.txt', 'stops.txt', 'stop_times.txt', 'trips.txt']) {
                 fs.unlinkSync(path.join(testGtfsDir, fileName));

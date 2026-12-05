@@ -15,6 +15,8 @@ const { INDEX_CACHE_ROOT } = require('./storageManager');
 // In-memory data structures
 let stopTimesDatabase = null;
 let stopTimesCount = 0;
+let stopTimeColumns = [];
+let stopTimeIndexVersion = 0;
 let routes = [];
 let stops = [];
 let planned_trips = [];
@@ -27,7 +29,7 @@ let tripsById = new Map();
 let stopTimesCacheDirectory = null;
 
 // Increment when the indexed record format or indexing semantics change.
-const INDEX_VERSION = 1;
+const INDEX_VERSION = 2;
 
 function removeStopTimesCache(database, directory) {
     if (database) database.close();
@@ -49,6 +51,8 @@ function closeStopTimesIndex() {
         stopTimesDatabase = null;
         stopTimesCacheDirectory = null;
         stopTimesCount = 0;
+        stopTimeColumns = [];
+        stopTimeIndexVersion = 0;
         removeStopTimesCache(database, directory);
     }
 }
@@ -91,14 +95,14 @@ function assertSourceUnchanged(filePath, state, operation) {
     }
 }
 
-function cachePaths(filePath, digest) {
+function cachePaths(filePath, digest, version = INDEX_VERSION) {
     const feedId = crypto.createHash('sha256').update(path.resolve(filePath)).digest('hex');
     const directory = path.join(INDEX_CACHE_ROOT, 'persistent');
-    const prefix = `stop-times-v${INDEX_VERSION}-${feedId}-`;
+    const prefix = `stop-times-v${version}-${feedId}-`;
     return { directory, feedId, file: path.join(directory, `${prefix}${digest}.sqlite`) };
 }
 
-function openCachedStopTimesIndex(cache, digest) {
+function openCachedStopTimesIndex(cache, digest, version = INDEX_VERSION) {
     try {
         if (!fs.lstatSync(cache.file).isFile()) {
             console.warn(`Skipping non-file GTFS stop-time index: ${cache.file}`);
@@ -117,17 +121,30 @@ function openCachedStopTimesIndex(cache, digest) {
         linked = true;
         database = new Database(path.join(directory, 'stop-times.sqlite'), { readonly: true, fileMustExist: true });
         database.pragma('cache_size = -4096');
-        const metadata = database.prepare('SELECT version, digest, row_count FROM index_metadata').get();
+        const metadata = database.prepare(version === 1
+            ? 'SELECT version, digest, row_count FROM index_metadata'
+            : 'SELECT version, digest, row_count, columns FROM index_metadata').get();
         const indexes = database.prepare(
             "SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('stop_times_by_stop', 'stop_times_by_trip')"
         ).all();
-        if (!metadata || metadata.version !== INDEX_VERSION || metadata.digest !== digest ||
+        let columns = [];
+        if (version !== 1) {
+            try {
+                columns = metadata && JSON.parse(metadata.columns);
+            } catch {
+                invalid = true;
+                throw new Error('Cached stop-time index has invalid column metadata');
+            }
+        }
+        if (!metadata || metadata.version !== version || metadata.digest !== digest ||
             !Number.isSafeInteger(metadata.row_count) || metadata.row_count <= 0 ||
+            (version !== 1 && (!Array.isArray(columns) || columns.some(column => typeof column !== 'string') ||
+            new Set(columns).size !== columns.length || !columns.includes('trip_id') || !columns.includes('stop_id'))) ||
             indexes.length !== 2 || database.pragma('quick_check(1)', { simple: true }) !== 'ok') {
             invalid = true;
             throw new Error('Cached stop-time index failed validation');
         }
-        return { database, directory, count: metadata.row_count, cache, persisted: true };
+        return { database, directory, count: metadata.row_count, columns, cache, version, persisted: true };
     } catch (error) {
         try {
             removeStopTimesCache(database, directory);
@@ -171,17 +188,20 @@ function buildStopTimesIndex(filePath) {
         return cached;
     }
 
-    const directory = fs.mkdtempSync(path.join(cacheRoot, `gtfs-index-${process.pid}-`));
+    let directory;
     let database;
     try {
+        directory = fs.mkdtempSync(path.join(cacheRoot, `gtfs-index-${process.pid}-`));
         database = new Database(path.join(directory, 'stop-times.sqlite'));
         database.pragma('cache_size = -4096');
         database.pragma('temp_store = FILE');
         database.exec('CREATE TABLE stop_times (trip_id TEXT NOT NULL, stop_id TEXT NOT NULL, record TEXT NOT NULL)');
-        database.exec('CREATE TABLE index_metadata (version INTEGER NOT NULL, digest TEXT NOT NULL, row_count INTEGER NOT NULL)');
+        database.exec('CREATE TABLE index_metadata (version INTEGER NOT NULL, digest TEXT NOT NULL, row_count INTEGER NOT NULL, columns TEXT NOT NULL)');
         const insert = database.prepare('INSERT INTO stop_times (trip_id, stop_id, record) VALUES (?, ?, ?)');
         const sourceHash = crypto.createHash('sha256');
         let headers = null;
+        let columns = null;
+        let valueColumns = null;
         let count = 0;
         database.transaction(() => {
             forEachCsvRow(filePath, fields => {
@@ -199,13 +219,17 @@ function buildStopTimesIndex(filePath) {
                         throw new Error(`stop_times.txt row ${count} is missing required field ${field}`);
                     }
                 }
-                insert.run(record.trip_id, record.stop_id, JSON.stringify(record));
+                if (columns === null) {
+                    columns = Object.keys(record);
+                    valueColumns = columns.filter(column => column !== 'trip_id' && column !== 'stop_id');
+                }
+                insert.run(record.trip_id, record.stop_id, JSON.stringify(valueColumns.map(column => record[column])));
             }, chunk => sourceHash.update(chunk));
             if (count === 0) throw new Error('stop_times.txt contains no usable data rows');
             if (sourceHash.digest('hex') !== source.digest) throw new Error('stop_times.txt changed while building its index');
             database.exec('CREATE INDEX stop_times_by_stop ON stop_times (stop_id); CREATE INDEX stop_times_by_trip ON stop_times (trip_id)');
-            database.prepare('INSERT INTO index_metadata (version, digest, row_count) VALUES (?, ?, ?)')
-                .run(INDEX_VERSION, source.digest, count);
+            database.prepare('INSERT INTO index_metadata (version, digest, row_count, columns) VALUES (?, ?, ?, ?)')
+                .run(INDEX_VERSION, source.digest, count, JSON.stringify(columns));
             assertSourceUnchanged(filePath, source.state, 'building its index');
         })();
         let persisted = false;
@@ -217,12 +241,25 @@ function buildStopTimesIndex(filePath) {
         } catch (error) {
             console.warn(`Failed to persist GTFS stop-time index ${cache.file}: ${error.message}`);
         }
-        return { database, directory, count, cache, persisted };
+        return { database, directory, count, columns, cache, version: INDEX_VERSION, persisted };
     } catch (error) {
         try {
-            removeStopTimesCache(database, directory);
+            if (directory) removeStopTimesCache(database, directory);
         } catch (cleanupError) {
             console.error(`Failed to remove GTFS stop-time cache ${directory}: ${cleanupError.message}`);
+        }
+        if (error.code === 'ENOSPC' || error.code === 'SQLITE_FULL') {
+            const legacy = openCachedStopTimesIndex(cachePaths(filePath, source.digest, 1), source.digest, 1);
+            if (legacy) {
+                try {
+                    assertSourceUnchanged(filePath, source.state, 'loading its legacy cached index');
+                } catch (sourceError) {
+                    removeStopTimesCache(legacy.database, legacy.directory);
+                    throw sourceError;
+                }
+                console.warn(`Insufficient disk space for compact GTFS index; using legacy index: ${legacy.cache.file}`);
+                return legacy;
+            }
         }
         throw error;
     }
@@ -332,6 +369,8 @@ function loadGTFSData(gtfsDirectory = './config/GTFS') {
         stopTimesDatabase = newStopTimes.database;
         stopTimesCacheDirectory = newStopTimes.directory;
         stopTimesCount = newStopTimes.count;
+        stopTimeColumns = newStopTimes.columns;
+        stopTimeIndexVersion = newStopTimes.version;
         routes = new_routes;
         stops = new_stops;
         planned_trips = new_planned_trips;
@@ -348,7 +387,7 @@ function loadGTFSData(gtfsDirectory = './config/GTFS') {
                 console.error(`Failed to remove old GTFS stop-time cache: ${error.message}`);
             }
         }
-        if (newStopTimes.persisted && fs.existsSync(newStopTimes.cache.file)) {
+        if (newStopTimes.version === INDEX_VERSION && newStopTimes.persisted && fs.existsSync(newStopTimes.cache.file)) {
             removeOlderCachedIndexes(newStopTimes.cache);
         }
         
@@ -383,8 +422,23 @@ function getStops() {
  */
 function getStopTimes() {
     if (!stopTimesDatabase) return [];
-    return stopTimesDatabase.prepare('SELECT record FROM stop_times ORDER BY rowid').all()
-        .map(row => JSON.parse(row.record));
+    return stopTimesDatabase.prepare('SELECT trip_id, stop_id, record FROM stop_times ORDER BY rowid').all()
+        .map(decodeStopTime);
+}
+
+function decodeStopTime(row) {
+    const values = JSON.parse(row.record);
+    if (stopTimeIndexVersion === 1) return values;
+    if (!Array.isArray(values) || values.length !== stopTimeColumns.length - 2) {
+        throw new Error('Invalid stop-time record in GTFS index');
+    }
+    const record = {};
+    let valueIndex = 0;
+    for (const column of stopTimeColumns) {
+        record[column] = column === 'trip_id' ? row.trip_id
+            : column === 'stop_id' ? row.stop_id : values[valueIndex++];
+    }
+    return record;
 }
 
 function getRecordCounts() {
@@ -509,14 +563,14 @@ function findRouteById(routeId) {
 
 function findStopTimesByStopId(stopId) {
     if (!stopTimesDatabase) return [];
-    return stopTimesDatabase.prepare('SELECT record FROM stop_times WHERE stop_id = ? ORDER BY rowid')
-        .all(stopId).map(row => JSON.parse(row.record));
+    return stopTimesDatabase.prepare('SELECT trip_id, stop_id, record FROM stop_times WHERE stop_id = ? ORDER BY rowid')
+        .all(stopId).map(decodeStopTime);
 }
 
 function findStopTimesByTripId(tripId) {
     if (!stopTimesDatabase) return [];
-    return stopTimesDatabase.prepare('SELECT record FROM stop_times WHERE trip_id = ? ORDER BY rowid')
-        .all(tripId).map(row => JSON.parse(row.record));
+    return stopTimesDatabase.prepare('SELECT trip_id, stop_id, record FROM stop_times WHERE trip_id = ? ORDER BY rowid')
+        .all(tripId).map(decodeStopTime);
 }
 
 module.exports = {

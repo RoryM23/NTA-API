@@ -10,6 +10,7 @@ const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 const { clearTimeout } = require('timers');
 const Database = require('better-sqlite3');
+const { parseCsvFile } = require('../../csvParser');
 jest.mock('../../storageManager', () => ({
     ...jest.requireActual('../../storageManager'),
     INDEX_CACHE_ROOT: require('../helpers/indexCache').createIndexRoot()
@@ -50,6 +51,23 @@ describe('GTFS Data Module - Unit Tests', () => {
             expect(gtfsData.getStops().length).toBeGreaterThan(0);
             expect(gtfsData.getStopTimes().length).toBeGreaterThan(0);
             expect(gtfsData.getTrips().length).toBeGreaterThan(0);
+        });
+
+        test('preserves all stop-time fields, duplicate headers and quoted values', () => {
+            createValidGTFSFiles(testDataDir);
+            const filePath = path.join(testDataDir, 'stop_times.txt');
+            fs.writeFileSync(filePath,
+                'custom,stop_id,arrival_time,trip_id,departure_time,stop_sequence,custom,extra\n' +
+                'old,S1,08:00:00,T1,08:01:00,1,new,"value, with comma"\n' +
+                'a,S1,08:02:00,T1,08:03:00,2,b,\n');
+            const expected = parseCsvFile(filePath);
+
+            gtfsData.loadGTFSData(testDataDir);
+
+            expect(gtfsData.getStopTimes()).toEqual(expected);
+            expect(gtfsData.findStopTimesByStopId('S1')).toEqual(expected);
+            expect(gtfsData.findStopTimesByTripId('T1')).toEqual(expected);
+            expect(JSON.stringify(gtfsData.getStopTimes())).toBe(JSON.stringify(expected));
         });
 
         test('reuses the persistent index in a new process', () => {
@@ -155,7 +173,7 @@ describe('GTFS Data Module - Unit Tests', () => {
             gtfsData.loadGTFSData(testDataDir);
             const cacheDirectory = path.join(INDEX_CACHE_ROOT, 'persistent');
             const name = fs.readdirSync(cacheDirectory)[0];
-            const futureCache = path.join(cacheDirectory, name.replace('stop-times-v1-', 'stop-times-v2-'));
+            const futureCache = path.join(cacheDirectory, name.replace('stop-times-v2-', 'stop-times-v3-'));
             fs.linkSync(path.join(cacheDirectory, name), futureCache);
 
             try {
@@ -163,6 +181,49 @@ describe('GTFS Data Module - Unit Tests', () => {
                 expect(fs.existsSync(futureCache)).toBe(true);
             } finally {
                 fs.unlinkSync(futureCache);
+            }
+        });
+
+        test.each(['ENOSPC', 'SQLITE_FULL'])('uses a matching legacy cache when index creation fails with %s', code => {
+            createValidGTFSFiles(testDataDir);
+            gtfsData.loadGTFSData(testDataDir);
+            const expected = gtfsData.getStopTimes();
+            gtfsData.closeStopTimesIndex();
+            const cacheDirectory = path.join(INDEX_CACHE_ROOT, 'persistent');
+            const current = path.join(cacheDirectory, fs.readdirSync(cacheDirectory)[0]);
+            const legacy = current.replace('stop-times-v2-', 'stop-times-v1-');
+            const digest = path.basename(current).match(/([a-f0-9]{64})\.sqlite$/)[1];
+            const db = new Database(legacy);
+            db.exec('CREATE TABLE stop_times (trip_id TEXT NOT NULL, stop_id TEXT NOT NULL, record TEXT NOT NULL);' +
+                'CREATE TABLE index_metadata (version INTEGER NOT NULL, digest TEXT NOT NULL, row_count INTEGER NOT NULL);' +
+                'CREATE INDEX stop_times_by_stop ON stop_times (stop_id); CREATE INDEX stop_times_by_trip ON stop_times (trip_id)');
+            const insert = db.prepare('INSERT INTO stop_times VALUES (?, ?, ?)');
+            for (const row of expected) insert.run(row.trip_id, row.stop_id, JSON.stringify(row));
+            db.prepare('INSERT INTO index_metadata VALUES (1, ?, ?)').run(digest, expected.length);
+            db.close();
+            fs.unlinkSync(current);
+            const open = fs.openSync;
+            const filePath = path.join(testDataDir, 'stop_times.txt');
+            let reads = 0;
+            const spy = jest.spyOn(fs, 'openSync').mockImplementation((file, flags, mode) => {
+                if (file === filePath && flags === 'r' && ++reads === 2) {
+                    const error = new Error('disk full');
+                    error.code = code;
+                    throw error;
+                }
+                return open(file, flags, mode);
+            });
+            const warning = jest.spyOn(console, 'warn').mockImplementation(() => {});
+            try {
+                gtfsData.loadGTFSData(testDataDir);
+                expect(gtfsData.getStopTimes()).toEqual(expected);
+                expect(gtfsData.findStopTimesByStopId('S1')).toEqual(expected.filter(row => row.stop_id === 'S1'));
+                expect(gtfsData.findStopTimesByTripId('T1')).toEqual(expected.filter(row => row.trip_id === 'T1'));
+                expect(fs.existsSync(legacy)).toBe(true);
+                expect(warning).toHaveBeenCalledWith(expect.stringContaining('using legacy index'));
+            } finally {
+                spy.mockRestore();
+                warning.mockRestore();
             }
         });
 

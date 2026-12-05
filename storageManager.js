@@ -104,6 +104,52 @@ function cleanAbandonedDownloads(config) {
     }
 }
 
+function cleanAbandonedUpdates(config) {
+    let entries;
+    try {
+        entries = fs.readdirSync(config.temp_directory, { withFileTypes: true });
+    } catch (error) {
+        if (error.code !== 'ENOENT') console.warn(`Failed to inspect GTFS update directories: ${error.message}`);
+        return;
+    }
+    for (const entry of entries) {
+        const match = /^update-([1-9]\d*)-[A-Za-z0-9]{6}$/.exec(entry.name);
+        if (!match || !entry.isDirectory()) continue;
+        const directory = path.join(config.temp_directory, entry.name);
+        try {
+            const pid = Number(match[1]);
+            if (!Number.isSafeInteger(pid) || pid > 2147483647 || isProtected(directory, config) || processIsRunning(pid)) continue;
+            const contents = fs.readdirSync(directory, { withFileTypes: true });
+            if (contents.some(item => !item.isDirectory() || !['downloads', 'extracted'].includes(item.name))) {
+                console.warn(`Skipping GTFS update directory with unexpected contents: ${directory}`);
+                continue;
+            }
+            const files = [];
+            let unexpected = false;
+            for (const subdir of contents) {
+                const childDir = path.join(directory, subdir.name);
+                for (const file of fs.readdirSync(childDir, { withFileTypes: true })) {
+                    const allowed = subdir.name === 'extracted'
+                        ? GTFS_FILES.includes(file.name)
+                        : file.name === 'GTFS_Realtime.zip' || file.name === `GTFS_Realtime.zip.${pid}.part`;
+                    if (!file.isFile() || !allowed) unexpected = true;
+                    files.push(path.join(childDir, file.name));
+                }
+            }
+            if (unexpected) {
+                console.warn(`Skipping GTFS update directory with unexpected contents: ${directory}`);
+                continue;
+            }
+            for (const file of files) fs.unlinkSync(file);
+            for (const subdir of contents) fs.rmdirSync(path.join(directory, subdir.name));
+            fs.rmdirSync(directory);
+            console.log(`Removed abandoned GTFS update directory: ${directory}`);
+        } catch (error) {
+            console.warn(`Failed to clean GTFS update directory ${directory}: ${error.message}`);
+        }
+    }
+}
+
 function feedSizes(gtfsDirectory) {
     let total = 0;
     let stopTimes = 0;
@@ -178,6 +224,7 @@ async function checkSpace(config, operation, cacheRoot = INDEX_CACHE_ROOT) {
 async function prepareStorage(config, operation, cacheRoot = INDEX_CACHE_ROOT) {
     cleanAbandonedIndexes(cacheRoot, config);
     cleanAbandonedDownloads(config);
+    cleanAbandonedUpdates(config);
     await checkSpace(config, operation, cacheRoot);
 }
 

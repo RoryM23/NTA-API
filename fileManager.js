@@ -5,6 +5,7 @@ const path = require('path');
 const { pipeline, Transform } = require('stream');
 const { once } = require('events');
 const { promisify } = require('util');
+const crypto = require('crypto');
 const { forEachCsvRow } = require('./csvParser');
 const pipelineAsync = promisify(pipeline);
 
@@ -330,7 +331,7 @@ async function validateGTFSFiles(directory) {
  * @param {string} backupDir - Backup directory to copy files to
  * @returns {Promise<object>} Result object with success status and optional error
  */
-async function backupFiles(sourceDir, backupDir) {
+async function backupFiles(sourceDir, backupDir, { reuseSource = false } = {}) {
     let d = Date.now();
     
     try {
@@ -359,8 +360,17 @@ async function backupFiles(sourceDir, backupDir) {
                 continue;
             }
             
-            // Copy file to backup
-            fs.copyFileSync(sourcePath, backupPath);
+            if (reuseSource && fs.lstatSync(sourcePath).isFile()) {
+                try {
+                    fs.linkSync(sourcePath, backupPath);
+                } catch (error) {
+                    if (!['EXDEV', 'EPERM', 'EOPNOTSUPP', 'ENOTSUP', 'ENOSYS'].includes(error.code)) throw error;
+                    console.warn(`Cannot link ${sourcePath} into backup (${error.code}); copying instead`);
+                    fs.copyFileSync(sourcePath, backupPath);
+                }
+            } else {
+                fs.copyFileSync(sourcePath, backupPath);
+            }
             backedUpFiles.push(fileName);
             
             const stats = fs.statSync(backupPath);
@@ -396,7 +406,7 @@ async function backupFiles(sourceDir, backupDir) {
  * @param {string} targetDir - Target directory to restore files to
  * @returns {Promise<object>} Result object with success status and optional error
  */
-async function rollback(backupDir, targetDir) {
+async function rollback(backupDir, targetDir, { reuseBackup = false } = {}) {
     let d = Date.now();
     
     try {
@@ -413,7 +423,6 @@ async function rollback(backupDir, targetDir) {
             d = Date.now();
             console.log(`${Date(d)}: -I- Created target directory: ${targetDir}`);
         }
-        
         // Restore each backed up file
         const restoredFiles = [];
         for (const fileName of MANAGED_GTFS_FILES) {
@@ -433,8 +442,37 @@ async function rollback(backupDir, targetDir) {
                 continue;
             }
             
-            // Copy file from backup to target
-            fs.copyFileSync(backupPath, targetPath);
+            // A failed swap can leave the target and backup as links to the same file.
+            const backupStats = fs.statSync(backupPath);
+            let targetStats;
+            try {
+                targetStats = fs.statSync(targetPath);
+            } catch (error) {
+                if (error.code !== 'ENOENT') throw error;
+            }
+            if (!targetStats || backupStats.dev !== targetStats.dev || backupStats.ino !== targetStats.ino) {
+                if (reuseBackup && fs.lstatSync(backupPath).isFile()) {
+                    const staged = path.join(targetDir, `.restore-${process.pid}-${crypto.randomBytes(8).toString('hex')}`);
+                    try {
+                        try {
+                            fs.linkSync(backupPath, staged);
+                        } catch (error) {
+                            if (!['EXDEV', 'EPERM', 'EOPNOTSUPP', 'ENOTSUP', 'ENOSYS'].includes(error.code)) throw error;
+                            console.warn(`Cannot link ${backupPath} for rollback (${error.code}); copying instead`);
+                            fs.copyFileSync(backupPath, staged, fs.constants.COPYFILE_EXCL);
+                        }
+                        fs.renameSync(staged, targetPath);
+                    } finally {
+                        try {
+                            fs.unlinkSync(staged);
+                        } catch (error) {
+                            if (error.code !== 'ENOENT') console.warn(`Failed to remove rollback staging file ${staged}: ${error.message}`);
+                        }
+                    }
+                } else {
+                    fs.copyFileSync(backupPath, targetPath);
+                }
+            }
             restoredFiles.push(fileName);
             
             const stats = fs.statSync(targetPath);
@@ -470,7 +508,7 @@ async function rollback(backupDir, targetDir) {
  * @param {string} targetDir - Target directory to replace files in
  * @returns {Promise<object>} Result object with success status and optional error
  */
-async function replaceFiles(sourceDir, targetDir) {
+async function replaceFiles(sourceDir, targetDir, { reuseSource = false } = {}) {
     let d = Date.now();
     
     try {
@@ -483,6 +521,16 @@ async function replaceFiles(sourceDir, targetDir) {
             console.log(`${Date(d)}: -I- Created target directory: ${targetDir}`);
         }
         
+        if (fs.lstatSync(targetDir).isSymbolicLink()) {
+            throw new Error(`Cannot replace symlinked GTFS directory: ${targetDir}`);
+        }
+        const unexpected = fs.readdirSync(targetDir, { withFileTypes: true })
+            .filter(entry => !entry.isFile() || !MANAGED_GTFS_FILES.includes(entry.name))
+            .map(entry => entry.name);
+        if (unexpected.length) {
+            throw new Error(`Cannot replace GTFS directory containing unexpected files: ${unexpected.join(', ')}`);
+        }
+
         // First, verify all source files exist (pre-flight check)
         const missingFiles = [];
         for (const fileName of REQUIRED_GTFS_FILES) {
@@ -500,8 +548,7 @@ async function replaceFiles(sourceDir, targetDir) {
         console.log(`${Date(d)}: -I- Pre-flight check passed: all source files present`);
         
         // Create temporary staging area for atomic replacement
-        const stagingDir = path.join(path.dirname(targetDir), '.staging_' + Date.now());
-        fs.mkdirSync(stagingDir, { recursive: true });
+        const stagingDir = fs.mkdtempSync(path.join(path.dirname(targetDir), '.staging_'));
         const filesToReplace = [
             ...REQUIRED_GTFS_FILES,
             ...OPTIONAL_GTFS_FILES.filter(fileName =>
@@ -513,12 +560,22 @@ async function replaceFiles(sourceDir, targetDir) {
         console.log(`${Date(d)}: -I- Created staging directory: ${stagingDir}`);
         
         try {
-            // Copy all files to staging area first
+            // Updater-owned extracted files can share storage with staging.
             for (const fileName of filesToReplace) {
                 const sourcePath = path.join(sourceDir, fileName);
                 const stagingPath = path.join(stagingDir, fileName);
                 
-                fs.copyFileSync(sourcePath, stagingPath);
+                if (reuseSource) {
+                    try {
+                        fs.linkSync(sourcePath, stagingPath);
+                    } catch (error) {
+                        if (!['EXDEV', 'EPERM', 'EOPNOTSUPP', 'ENOTSUP', 'ENOSYS'].includes(error.code)) throw error;
+                        console.warn(`Cannot link ${sourcePath} into staging (${error.code}); copying instead`);
+                        fs.copyFileSync(sourcePath, stagingPath);
+                    }
+                } else {
+                    fs.copyFileSync(sourcePath, stagingPath);
+                }
                 
                 const stats = fs.statSync(stagingPath);
                 d = Date.now();
@@ -528,7 +585,7 @@ async function replaceFiles(sourceDir, targetDir) {
             // Swap the complete directory. Both directories are on the same
             // filesystem, so the rename operations are atomic at directory level.
             const replacedFiles = [...filesToReplace];
-            const previousDir = path.join(path.dirname(targetDir), '.previous_' + Date.now());
+            const previousDir = path.join(path.dirname(targetDir), `.previous_${crypto.randomBytes(8).toString('hex')}`);
             if (fs.existsSync(targetDir)) {
                 fs.renameSync(targetDir, previousDir);
             }
@@ -543,7 +600,17 @@ async function replaceFiles(sourceDir, targetDir) {
             }
 
             if (fs.existsSync(previousDir)) {
-                fs.rmSync(previousDir, { recursive: true, force: true });
+                try {
+                    const entries = fs.readdirSync(previousDir, { withFileTypes: true });
+                    if (entries.some(entry => !entry.isFile() || !MANAGED_GTFS_FILES.includes(entry.name))) {
+                        console.warn(`Previous GTFS directory contains unexpected files and was retained: ${previousDir}`);
+                    } else {
+                        for (const entry of entries) fs.unlinkSync(path.join(previousDir, entry.name));
+                        fs.rmdirSync(previousDir);
+                    }
+                } catch (error) {
+                    console.warn(`Failed to remove previous GTFS directory ${previousDir}: ${error.message}`);
+                }
             }
             
             d = Date.now();
@@ -591,7 +658,7 @@ async function replaceFiles(sourceDir, targetDir) {
  * @param {string} backupDir - Backup directory to clean up
  * @returns {Promise<object>} Result object with success status and optional error
  */
-async function cleanup(tempDir, backupDir) {
+async function cleanup(tempDir, backupDir, { preserveBackup = false } = {}) {
     let d = Date.now();
     
     console.log(`${Date(d)}: -I- Starting cleanup of temporary files`);
@@ -671,7 +738,7 @@ async function cleanup(tempDir, backupDir) {
     
     // Clean up backup directory
     try {
-        if (fs.existsSync(backupDir)) {
+        if (!preserveBackup && backupDir && fs.existsSync(backupDir)) {
             const files = fs.readdirSync(backupDir);
             for (const file of files) {
                 const filePath = path.join(backupDir, file);

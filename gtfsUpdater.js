@@ -54,18 +54,23 @@ async function performUpdate(config) {
     console.log(`${Date(d)}: -I- ========================================`);
     
     // Define paths
-    const extractPath = path.join(config.temp_directory, 'extracted');
+    let updateTempDir = null;
     let downloadResult = null;
     let backupCreated = false;
     let backupHasFiles = false;
+    let updateBackupDir = null;
+    let preserveBackup = false;
     
     try {
         await storageManager.prepareStorage(config, 'update');
+        fs.mkdirSync(config.temp_directory, { recursive: true });
+        updateTempDir = fs.mkdtempSync(path.join(config.temp_directory, `update-${process.pid}-`));
+        const extractPath = path.join(updateTempDir, 'extracted');
         // Step 1: Download zip file
         d = Date.now();
         console.log(`${Date(d)}: -I- Step 1/7: Downloading GTFS data`);
         
-        downloadResult = await downloadZip(config.url, config);
+        downloadResult = await downloadZip(config.url, { ...config, temp_directory: updateTempDir });
         
         if (!downloadResult.success) {
             throw {
@@ -124,7 +129,9 @@ async function performUpdate(config) {
         d = Date.now();
         console.log(`${Date(d)}: -I- Step 4/7: Backing up current GTFS files`);
         
-        const backupResult = await backupFiles(config.gtfs_directory, config.backup_directory);
+        fs.mkdirSync(config.backup_directory, { recursive: true });
+        updateBackupDir = fs.mkdtempSync(path.join(config.backup_directory, 'update-'));
+        const backupResult = await backupFiles(config.gtfs_directory, updateBackupDir, { reuseSource: true });
         
         if (!backupResult.success) {
             throw {
@@ -143,7 +150,7 @@ async function performUpdate(config) {
         d = Date.now();
         console.log(`${Date(d)}: -I- Step 5/7: Replacing GTFS files`);
         
-        const replaceResult = await replaceFiles(extractPath, config.gtfs_directory);
+        const replaceResult = await replaceFiles(extractPath, config.gtfs_directory, { reuseSource: true });
         
         if (!replaceResult.success) {
             throw {
@@ -195,7 +202,7 @@ async function performUpdate(config) {
             console.log(`${Date(d)}: -E- Data reload failed: ${reloadError.message}`);
             if (backupHasFiles) {
                 console.log(`${Date(d)}: -I- Attempting rollback to restore previous files and data`);
-                const rollbackResult = await rollback(config.backup_directory, config.gtfs_directory);
+                const rollbackResult = await rollback(updateBackupDir, config.gtfs_directory, { reuseBackup: true });
 
                 if (rollbackResult.success) {
                     d = Date.now();
@@ -207,10 +214,12 @@ async function performUpdate(config) {
                         d = Date.now();
                         console.log(`${Date(d)}: -I- Previous data restored successfully`);
                     } catch (restoreError) {
+                        preserveBackup = true;
                         d = Date.now();
                         console.log(`${Date(d)}: -E- Failed to restore previous data: ${restoreError.message}`);
                     }
                 } else {
+                    preserveBackup = true;
                     d = Date.now();
                     console.log(`${Date(d)}: -E- Rollback failed: ${rollbackResult.error.message}`);
                 }
@@ -229,7 +238,9 @@ async function performUpdate(config) {
         d = Date.now();
         console.log(`${Date(d)}: -I- Step 7/7: Cleaning up temporary files`);
         
-        const cleanupResult = await cleanup(config.temp_directory, config.backup_directory);
+        const cleanupResult = await cleanup(updateTempDir, updateBackupDir);
+        removeEmptyUpdateDirectory(updateTempDir);
+        removeEmptyBackupDirectory(updateBackupDir);
         
         if (!cleanupResult.success) {
             d = Date.now();
@@ -304,12 +315,13 @@ async function performUpdate(config) {
                 d = Date.now();
                 console.log(`${Date(d)}: -I- Attempting rollback to restore previous files`);
                 
-                const rollbackResult = await rollback(config.backup_directory, config.gtfs_directory);
+                const rollbackResult = await rollback(updateBackupDir, config.gtfs_directory, { reuseBackup: true });
                 
                 if (rollbackResult.success) {
                     d = Date.now();
                     console.log(`${Date(d)}: -I- Rollback completed successfully, previous files restored`);
                 } else {
+                    preserveBackup = true;
                     d = Date.now();
                     console.log(`${Date(d)}: -E- Rollback failed: ${rollbackResult.error.message}`);
                 }
@@ -319,7 +331,12 @@ async function performUpdate(config) {
         
         // Attempt cleanup even on failure
         try {
-            await cleanup(config.temp_directory, config.backup_directory);
+            if (updateTempDir) {
+                await cleanup(updateTempDir, updateBackupDir, { preserveBackup });
+                removeEmptyUpdateDirectory(updateTempDir);
+            }
+            if (updateBackupDir && !preserveBackup) removeEmptyBackupDirectory(updateBackupDir);
+            if (preserveBackup) console.warn(`GTFS backup retained for recovery: ${updateBackupDir}`);
         } catch (cleanupError) {
             d = Date.now();
             console.log(`${Date(d)}: -W- Cleanup after failure encountered errors: ${cleanupError.message}`);
@@ -328,6 +345,8 @@ async function performUpdate(config) {
         d = Date.now();
         if (updateStatus.error.retainedDownloadedFiles) {
             console.log(`${Date(d)}: -E- Downloaded GTFS files retained, but could not be loaded`);
+        } else if (preserveBackup) {
+            console.log(`${Date(d)}: -E- GTFS recovery was incomplete; backup retained at ${updateBackupDir}`);
         } else {
             console.log(`${Date(d)}: -E- Existing GTFS data retained`);
         }
@@ -336,6 +355,24 @@ async function performUpdate(config) {
         return updateStatus;
     } finally {
         updateInProgress = false;
+    }
+}
+
+function removeEmptyBackupDirectory(directory) {
+    try {
+        fs.rmdirSync(directory);
+    } catch (error) {
+        if (error.code !== 'ENOENT') console.warn(`Failed to remove GTFS backup directory ${directory}: ${error.message}`);
+    }
+}
+
+function removeEmptyUpdateDirectory(directory) {
+    try {
+        const downloads = path.join(directory, 'downloads');
+        if (fs.existsSync(downloads)) fs.rmdirSync(downloads);
+        fs.rmdirSync(directory);
+    } catch (error) {
+        if (error.code !== 'ENOENT') console.warn(`Failed to remove GTFS update directory ${directory}: ${error.message}`);
     }
 }
 
