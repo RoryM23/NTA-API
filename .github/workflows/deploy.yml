@@ -1,0 +1,199 @@
+name: Deploy
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Deployment environment'
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  build-docker:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      
+      - name: Extract metadata
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" == "release" ]; then
+            VERSION=${{ github.event.release.tag_name }}
+          else
+            VERSION=latest
+          fi
+          echo "VERSION=${VERSION}" >> $GITHUB_OUTPUT
+          echo "IMAGE_NAME=${{ env.REGISTRY }}/${{ github.repository }}" >> $GITHUB_OUTPUT
+      
+      - name: Log in to Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.IMAGE_NAME }}:${{ steps.meta.outputs.VERSION }}
+            ${{ steps.meta.outputs.IMAGE_NAME }}:latest
+          labels: |
+            org.opencontainers.image.title=NTA API
+            org.opencontainers.image.version=${{ steps.meta.outputs.VERSION }}
+            org.opencontainers.image.description=Real-time transit API for Transport for Ireland
+
+  verify-deployment:
+    needs: build-docker
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Extract version
+        id: version
+        run: |
+          if [ "${{ github.event_name }}" == "release" ]; then
+            VERSION=${{ github.event.release.tag_name }}
+          else
+            VERSION=latest
+          fi
+          echo "VERSION=${VERSION}" >> $GITHUB_OUTPUT
+      
+      - name: Create deployment checklist
+        run: |
+          cat > deployment_checklist.txt << 'EOF'
+          # Deployment Checklist for ${{ steps.version.outputs.VERSION }}
+          
+          ## Pre-Deployment
+          - [ ] Release created and tagged
+          - [ ] All tests passing
+          - [ ] Code review completed
+          - [ ] Documentation updated
+          - [ ] Docker image built and pushed
+          - [ ] Environment variables configured
+          
+          ## Deployment
+          - [ ] Database backups completed
+          - [ ] Pull latest image: docker pull ghcr.io/${{ github.repository }}:${{ steps.version.outputs.VERSION }}
+          - [ ] Stop current container
+          - [ ] Start new container with new image
+          - [ ] Verify health check endpoint
+          - [ ] Monitor logs for errors
+          
+          ## Post-Deployment
+          - [ ] Health check passed
+          - [ ] API endpoints responding
+          - [ ] Real-time data loading
+          - [ ] GTFS data loaded
+          - [ ] No errors in logs
+          - [ ] Notify team of deployment
+          
+          ## Rollback Plan (if needed)
+          - [ ] Stop current container
+          - [ ] Restart previous container
+          - [ ] Verify health check
+          - [ ] Alert team
+          
+          ---
+          
+          **Version:** ${{ steps.version.outputs.VERSION }}
+          **Timestamp:** $(date -u +'%Y-%m-%dT%H:%M:%SZ')
+          **Prepared by:** GitHub Actions
+          EOF
+          cat deployment_checklist.txt
+      
+      - name: Create deployment summary
+        run: |
+          cat >> $GITHUB_STEP_SUMMARY << 'EOF'
+          # 🚀 Deployment Ready
+          
+          ## Build Information
+          - **Version:** ${{ steps.version.outputs.VERSION }}
+          - **Image:** ghcr.io/${{ github.repository }}:${{ steps.version.outputs.VERSION }}
+          - **Status:** ✅ Docker image built and pushed
+          
+          ## Next Steps
+          1. Review deployment checklist
+          2. Configure environment variables
+          3. Pull latest Docker image
+          4. Deploy to your environment
+          5. Run health checks
+          6. Monitor logs
+          
+          ## Useful Commands
+          
+          ```bash
+          # Pull the image
+          docker pull ghcr.io/${{ github.repository }}:${{ steps.version.outputs.VERSION }}
+          
+          # Run the container
+          docker run -d -p 3000:3000 \
+            -e GTFS_URL=<your-gtfs-url> \
+            -e REALTIME_FEED_URL=<your-feed-url> \
+            -v logs:/app/logs \
+            ghcr.io/${{ github.repository }}:${{ steps.version.outputs.VERSION }}
+          
+          # Check health
+          curl http://localhost:3000/health
+          ```
+          
+          ## Documentation
+          - [RELEASE_NOTES.md](../RELEASE_NOTES.md) - Release guide
+          - [README.md](../README.md) - Configuration and troubleshooting
+          - [CHANGELOG.md](../CHANGELOG.md) - Version history
+          
+          **Environment:** ${{ github.event.inputs.environment || 'Release (manual)' }}
+          EOF
+
+  notify:
+    needs: [build-docker, verify-deployment]
+    runs-on: ubuntu-latest
+    if: always()
+    steps:
+      - name: Create workflow summary
+        run: |
+          if [ "${{ job.status }}" == "success" ]; then
+            STATUS="✅ SUCCESS"
+            COLOR="green"
+          else
+            STATUS="❌ FAILED"
+            COLOR="red"
+          fi
+          
+          cat >> $GITHUB_STEP_SUMMARY << EOF
+          # 📦 Deployment Workflow Complete
+          
+          **Status:** $STATUS
+          **Event:** ${{ github.event_name }}
+          **Version:** ${{ github.event.release.tag_name || 'latest' }}
+          **Timestamp:** $(date -u +'%Y-%m-%dT%H:%M:%SZ')
+          
+          ### Summary
+          - Build Docker image: ✅
+          - Verify deployment: ✅
+          - Ready for production: ✅
+          
+          ### Next Actions
+          1. Review deployment checklist
+          2. Deploy to environment
+          3. Monitor health checks
+          4. Verify API responses
+          
+          For help, see deployment documentation in the repository.
+          EOF

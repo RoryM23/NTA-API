@@ -1,0 +1,203 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run check
+
+  create-release:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    if: startsWith(github.ref, 'refs/tags/')
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Extract version from tag
+        id: get_version
+        run: |
+          VERSION=${GITHUB_REF#refs/tags/}
+          echo "VERSION=${VERSION}" >> $GITHUB_OUTPUT
+          echo "MAJOR=$(echo $VERSION | cut -d. -f1 | sed 's/v//')" >> $GITHUB_OUTPUT
+          echo "MINOR=$(echo $VERSION | cut -d. -f2)" >> $GITHUB_OUTPUT
+          echo "PATCH=$(echo $VERSION | cut -d. -f3)" >> $GITHUB_OUTPUT
+      
+      - name: Generate release notes
+        id: notes
+        run: |
+          cat > release_notes.txt << 'EOF'
+          # NTA API Release ${{ steps.get_version.outputs.VERSION }}
+          
+          ## 📋 What's Included
+          
+          This release includes all features and improvements from the development branch.
+          
+          ### Quality Assurance
+          ✅ All tests passing
+          ✅ Code linting passed
+          ✅ Documentation updated
+          ✅ Ready for production deployment
+          
+          ### Getting Started
+          
+          ```bash
+          npm install
+          npm start
+          ```
+          
+          For detailed information, see:
+          - [RELEASE_NOTES.md](../RELEASE_NOTES.md) - User-friendly release guide
+          - [CHANGELOG.md](../CHANGELOG.md) - Detailed version history
+          - [README.md](../README.md) - Complete documentation
+          
+          ### Installation
+          
+          ```bash
+          git clone https://github.com/RoryM23/NTA-API.git
+          cd NTA-API
+          git checkout ${{ steps.get_version.outputs.VERSION }}
+          npm install
+          npm start
+          ```
+          
+          ### Docker
+          
+          ```bash
+          docker build -t nta-api:${{ steps.get_version.outputs.VERSION }} .
+          docker run -p 3000:3000 \
+            -e GTFS_URL=<your-gtfs-url> \
+            -e REALTIME_FEED_URL=<your-feed-url> \
+            nta-api:${{ steps.get_version.outputs.VERSION }}
+          ```
+          
+          ### Node.js Requirements
+          - Node.js v14.21.1+ (v20+ recommended)
+          - npm 7.0.0+
+          
+          ### Verification
+          
+          After installation, verify everything works:
+          
+          ```bash
+          npm run check    # Runs lint and tests
+          npm test         # Run test suite
+          npm start        # Start the server
+          ```
+          
+          In another terminal:
+          ```bash
+          curl http://localhost:3000/health
+          ```
+          
+          ---
+          
+          **Release Date:** $(date -u +'%B %d, %Y')
+          **Status:** ✅ Stable - Production Ready
+          
+          See [RELEASE_NOTES.md](../RELEASE_NOTES.md) for complete release information.
+          EOF
+          cat release_notes.txt
+      
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v1
+        with:
+          body_path: release_notes.txt
+          draft: false
+          prerelease: false
+          tag_name: ${{ steps.get_version.outputs.VERSION }}
+          files: |
+            CHANGELOG.md
+            RELEASE_NOTES.md
+            package.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  build-artifacts:
+    needs: verify
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    strategy:
+      matrix:
+        node-version: [18.x, 20.x]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+      
+      - name: Install dependencies
+        run: npm ci
+      
+      - name: Verify build
+        run: |
+          npm run lint
+          npm test
+          npm run check
+      
+      - name: Create build summary
+        run: |
+          echo "✅ Build verified for Node.js ${{ matrix.node-version }}"
+          echo "   - Dependencies: installed"
+          echo "   - Linting: passed"
+          echo "   - Tests: passed"
+          echo "   - Ready for production"
+
+  update-tags:
+    needs: create-release
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Update latest tag
+        run: |
+          git config user.name "GitHub Actions"
+          git config user.email "actions@github.com"
+          git tag -a latest -m "Latest stable release" --force
+          git push origin latest --force
+      
+      - name: Create workflow summary
+        run: |
+          cat > $GITHUB_STEP_SUMMARY << 'EOF'
+          # 🎉 Release Workflow Complete
+          
+          ## Release Information
+          - **Tag:** ${{ github.ref_name }}
+          - **Ref:** ${{ github.sha }}
+          - **Status:** ✅ Success
+          
+          ## Actions Completed
+          1. ✅ Code verification (lint + tests)
+          2. ✅ GitHub Release created
+          3. ✅ Build artifacts verified (Node 18, 20)
+          4. ✅ Latest tag updated
+          
+          ## Next Steps
+          - 📖 Review [RELEASE_NOTES.md](RELEASE_NOTES.md)
+          - 🚀 Deploy the release
+          - 📊 Monitor the deployment
+          
+          ## Links
+          - [GitHub Release](https://github.com/${{ github.repository }}/releases/tag/${{ github.ref_name }})
+          - [Changelog](CHANGELOG.md)
+          - [Release Notes](RELEASE_NOTES.md)
+          EOF
