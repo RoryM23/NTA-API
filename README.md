@@ -105,10 +105,59 @@ config/GTFS/
 GET /trips/:route
 ```
 
-Returns all trips for the specified route code.
+Returns up to 3 real-time trip updates for the specified route.
 
+**Example:**
 ```bash
 curl http://localhost:3000/trips/1
+```
+
+**Response (HTTP 200):**
+```json
+[
+  {
+    "trip": {
+      "trip_id": "000401R20261208",
+      "route_id": "10001",
+      "direction_id": 1,
+      "start_time": "14:00:00",
+      "start_date": "20261208"
+    },
+    "stop_time_update": [
+      {
+        "stop_sequence": 1,
+        "stop_id": "8220DB000001",
+        "arrival": {
+          "time": 1733681400,
+          "delay": 0
+        },
+        "departure": {
+          "time": 1733681400,
+          "delay": 0
+        }
+      },
+      {
+        "stop_sequence": 2,
+        "stop_id": "8220DB000123",
+        "arrival": {
+          "time": 1733681800,
+          "delay": 120
+        },
+        "departure": {
+          "time": 1733681800,
+          "delay": 120
+        }
+      }
+    ]
+  }
+]
+```
+
+**Response when no trips found (HTTP 202):**
+```json
+{
+  "message": "No trips found for route"
+}
 ```
 
 ---
@@ -119,22 +168,75 @@ curl http://localhost:3000/trips/1
 GET /stops/:code
 ```
 
-Returns up to 3 arrivals within 2 hours for a stop.
+Returns up to 3 arrivals within 2 hours for a specific stop.
 
-**Response includes:**
-- Real-time predictions from the NTA feed
-- Scheduled fallback trips (if real-time unavailable)
-- Current time and stop metadata
-- Response headers with feed freshness info
-
-**Response Headers:**
-- `X-Realtime-Fetched-At`: UTC timestamp when feed was received
-- `X-Realtime-Age`: Seconds since feed was received
-- `X-Realtime-Stale`: `true` if feed is stale (>65s old or last refresh failed)
-
+**Example:**
 ```bash
 curl http://localhost:3000/stops/8220DB000123
 ```
+
+**Response (HTTP 200):**
+```json
+[
+  {
+    "trip_id": "000401R20261208",
+    "stop_id": "8220DB000123",
+    "route_id": "10001",
+    "route_name": "1",
+    "stop_headsign": "Connolly Station",
+    "operating_day": "2026-12-08",
+    "departure_time": "14:30",
+    "mins_to_departure": "5 min",
+    "real_time": true
+  },
+  {
+    "trip_id": "000402R20261208",
+    "stop_id": "8220DB000123",
+    "route_id": "10001",
+    "route_name": "1",
+    "stop_headsign": "Connolly Station",
+    "operating_day": "2026-12-08",
+    "departure_time": "14:45",
+    "mins_to_departure": "20 min",
+    "real_time": true
+  },
+  {
+    "trip_id": "000403S20261208",
+    "stop_id": "8220DB000123",
+    "route_id": "10001",
+    "route_name": "1",
+    "stop_headsign": "Connolly Station",
+    "operating_day": "2026-12-08",
+    "departure_time": "15:00",
+    "mins_to_departure": "35 min",
+    "real_time": false
+  },
+  "14:25",
+  {
+    "stop_name": "Aston Quay"
+  }
+]
+```
+
+**Response Format:**
+- Positions 0-2: Up to 3 arrival objects
+- Last index - 1: Current time as `HH:MM` string
+- Last index: Metadata object with stop name
+
+**Response when no arrivals found (HTTP 202):**
+```json
+{
+  "message": "No realtime arrivals within two hours of the current time",
+  "stop_code": "8220DB000123",
+  "stop_name": "Aston Quay"
+}
+```
+
+**Response Headers:**
+- `X-Realtime-Fetched-At`: `2026-12-08T14:25:30.000Z` - UTC timestamp when feed was received
+- `X-Realtime-Age`: `12` - Seconds since feed was received
+- `X-Realtime-Stale`: `false` - `true` if feed is stale (>65s old or last refresh failed)
+- `Cache-Control`: `no-store` - Prevent caching
 
 **Note:** The service shares one on-demand NTA real-time feed across concurrent requests. The cooldown is persisted in `temp/realtime-cooldown.json` to maintain rate limits across restarts.
 
@@ -146,11 +248,33 @@ curl http://localhost:3000/stops/8220DB000123
 GET /health
 ```
 
-Returns process status and counts of loaded GTFS records.
+Returns API status and counts of loaded GTFS records.
 
+**Example:**
 ```bash
 curl http://localhost:3000/health
 ```
+
+**Response (HTTP 200):**
+```json
+{
+  "status": "ok",
+  "gtfs": {
+    "routes": 150,
+    "stops": 3500,
+    "stop_times": 45000,
+    "trips": 2000
+  }
+}
+```
+
+**Response Fields:**
+- `status` - `"ok"` indicates the API is healthy
+- `gtfs` - Counts of loaded GTFS records:
+  - `routes` - Number of transit routes
+  - `stops` - Number of stops
+  - `stop_times` - Number of stop-time records
+  - `trips` - Number of trips
 
 ## Automatic GTFS Updates
 
