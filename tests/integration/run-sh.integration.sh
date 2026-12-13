@@ -61,13 +61,17 @@ NGROK_ENABLED=1 NGROK_CONFIG="$tmp/config with spaces.yml" TEST_NGROK_FAIL=1 \
 grep -Fqx "ngrok:config check --config $tmp/config with spaces.yml" "$tmp/log"
 grep -Fqx "ngrok:start --all --config $tmp/config with spaces.yml" "$tmp/log"
 grep -Fqx 'node-stopped' "$tmp/log"
+grep -q 'INFO Checking ngrok configuration' "$tmp/out"
+grep -q 'INFO Starting ngrok with all configured endpoints' "$tmp/out"
+grep -Eq 'INFO ngrok process launched \(PID [0-9]+\); tunnel connectivity not yet verified' "$tmp/out"
+grep -q 'ERROR ngrok stopped with status 7' "$tmp/out"
 
 rm -f "$tmp/node-ready" "$tmp/ngrok-ready"
 : > "$tmp/log"
 status=0
 NGROK_ENABLED=1 TEST_DEFAULT=1 bash "$root/run.sh" > "$tmp/out" 2>&1 || status=$?
 [ "$status" -eq 1 ]
-grep -Fqx 'API stopped with status 0' "$tmp/out"
+grep -q 'ERROR API stopped with status 0' "$tmp/out"
 
 rm -f "$tmp/node-ready" "$tmp/ngrok-ready"
 : > "$tmp/log"
@@ -85,5 +89,6 @@ launcher_pid=
 [ "$status" -eq 143 ]
 grep -Fqx 'node-stopped' "$tmp/log"
 grep -Fqx 'ngrok-stopped' "$tmp/log"
+grep -Eq 'INFO Stopping ngrok process \(PID [0-9]+\)' "$tmp/out"
 
 echo "run.sh integration tests passed"

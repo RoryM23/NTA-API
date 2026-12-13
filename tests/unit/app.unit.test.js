@@ -75,6 +75,66 @@ describe('Express API', () => {
         expect(result.body.gtfs.routes).toBe(1);
     });
 
+    test('logs requests and response statuses without query strings', async () => {
+        const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+        try {
+            await request(server, '/health?secret=private');
+            await request(server, '/stops/NOT-A-REAL-STOP?secret=private');
+            expect(log.mock.calls.map(([message]) => message)).toEqual([
+                expect.stringMatching(/^HTTP GET "\/health" 200 \d+\.\dms$/),
+                expect.stringMatching(/^HTTP GET "\/stops\/NOT-A-REAL-STOP" 404 \d+\.\dms$/)
+            ]);
+        } finally {
+            log.mockRestore();
+        }
+    });
+
+    test('logs invalid JSON requests even when body parsing fails', async () => {
+        const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+        const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            const status = await new Promise((resolve, reject) => {
+                const req = http.request({
+                    hostname: '127.0.0.1',
+                    port: server.address().port,
+                    path: '/health?secret=private',
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' }
+                }, res => {
+                    res.resume();
+                    res.on('end', () => resolve(res.statusCode));
+                });
+                req.on('error', reject);
+                req.end('{');
+            });
+            expect(status).toBe(400);
+            expect(log).toHaveBeenCalledWith(
+                expect.stringMatching(/^HTTP POST "\/health" 400 \d+\.\dms$/)
+            );
+            expect(error.mock.calls[0][0]).not.toContain('secret=private');
+        } finally {
+            log.mockRestore();
+            error.mockRestore();
+        }
+    });
+
+    test('logs interrupted responses as aborted', async () => {
+        const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+        const app = createApp();
+        app.get('/abort', (_req, res) => res.destroy());
+        const abortServer = app.listen(0, '127.0.0.1');
+        try {
+            await new Promise(resolve => abortServer.once('listening', resolve));
+            await expect(request(abortServer, '/abort')).rejects.toMatchObject({ code: 'ECONNRESET' });
+            expect(log).toHaveBeenCalledWith(
+                expect.stringMatching(/^HTTP GET "\/abort" aborted \d+\.\dms$/)
+            );
+        } finally {
+            await new Promise(resolve => abortServer.close(resolve));
+            log.mockRestore();
+        }
+    });
+
     test('GET /trips/:route returns 404 for an unknown route', async () => {
         const result = await request(server, '/trips/NOT-A-REAL-ROUTE');
         expect(result.status).toBe(404);

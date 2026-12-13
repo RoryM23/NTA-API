@@ -99,8 +99,12 @@ configuration includes `nta-api`; the launcher does not add it. Both processes
 stop when the launcher is stopped or either process exits, so existing tunnels
 also stop. Use the
 ngrok agent separately if they must remain available independently of the API.
-Check the agent's displayed public URL, then request `<public-url>/health` to
-verify that the API is reachable.
+The launcher prints timestamped messages for configuration checks, process
+launch, unexpected exit, and shutdown. A launched process does not confirm
+tunnel connectivity: check ngrok's local inspection interface (normally
+`http://127.0.0.1:4040`) or dashboard for the endpoint's public URL, then
+request `<public-url>/health` to verify that the API is reachable. Launcher and
+ngrok output goes to the terminal, not the API's rotating log file.
 
 **Security:** The API endpoints have no authentication. Anyone with access to
 the public URL can call them; configure suitable ngrok access controls before
@@ -379,6 +383,11 @@ The application logs to both console and file:
 
 - **Console** - Real-time output to stdout/stderr
 - **File** - Persistent logs in `logs/logs.txt` (auto-created on startup)
+
+All API requests, including those forwarded by ngrok, are logged with their
+method, path, response status and duration. Interrupted responses are marked
+`aborted`. Request logs omit query strings, headers and bodies; paths can still
+contain sensitive data. They do not identify which requests came through ngrok.
 
 ### Log Format
 

@@ -299,6 +299,19 @@ function formatStopArrival(item, now = new Date()) {
 function createApp({ feed = realtimeFeed } = {}) {
     const app = express();
     app.disable('x-powered-by');
+    app.use((req, res, next) => {
+        const start = process.hrtime.bigint();
+        const requestPath = JSON.stringify(req.originalUrl.split('?', 1)[0]);
+        const logRequest = outcome => {
+            const duration = Number(process.hrtime.bigint() - start) / 1e6;
+            console.log(`HTTP ${req.method} ${requestPath} ${outcome} ${duration.toFixed(1)}ms`);
+        };
+        res.once('finish', () => logRequest(res.statusCode));
+        res.once('close', () => {
+            if (!res.writableFinished) logRequest('aborted');
+        });
+        next();
+    });
     app.use(express.json({ limit: '100kb' }));
 
     app.get('/health', (req, res) => {
@@ -390,7 +403,8 @@ function createApp({ feed = realtimeFeed } = {}) {
     });
 
     app.use((error, req, res, _next) => {
-        console.error(`${new Date().toISOString()}: -E- ${req.method} ${req.originalUrl}: ${error.message}`);
+        const requestPath = JSON.stringify(req.originalUrl.split('?', 1)[0]);
+        console.error(`${new Date().toISOString()}: -E- ${req.method} ${requestPath}: ${error.message}`);
         if (error.retryAfter) res.set('Retry-After', String(error.retryAfter));
         res.status(error.status || 502).json({
             message: 'Upstream transit service unavailable',
