@@ -49,6 +49,64 @@ chmod +x run.sh
 ./run.sh
 ```
 
+### Exposing the API with an existing ngrok agent
+
+The Linux launcher can start the existing ngrok configuration alongside the
+API. This is opt-in; `./run.sh` alone still starts only the API. If you set
+`PORT`, use that port in the ngrok configuration below.
+
+Add the API to the existing agent configuration rather than starting a second
+agent. Run `ngrok config check` to find and validate the configuration file;
+use the same `--config` option as your existing agent if it uses a custom
+file. Add the following entry to the existing section for your configuration
+version, preserving its other entries and credentials:
+
+For a version 3 configuration, add this item under `endpoints`:
+
+```yaml
+  - name: nta-api
+    upstream:
+      url: http://127.0.0.1:3000
+```
+
+For a version 2 configuration, add this entry under `tunnels`:
+
+```yaml
+  nta-api:
+    proto: http
+    addr: 127.0.0.1:3000
+```
+
+If the existing endpoint was started directly from the command line rather
+than defined in the configuration, add its equivalent configuration too.
+Configure distinct public domains as needed for multiple endpoints; availability
+depends on the ngrok account. See the [ngrok agent configuration documentation](https://ngrok.com/docs/gateway/agent/config/)
+for endpoint and domain options.
+
+Validate with `ngrok config check`, then stop the manually running agent before
+starting the launcher. Stopping it briefly interrupts its existing tunnels.
+The launcher will not find or stop an existing agent:
+
+```bash
+NGROK_ENABLED=1 ./run.sh
+# If the existing agent uses a custom configuration:
+NGROK_ENABLED=1 NGROK_CONFIG="/absolute/path/to/ngrok.yml" ./run.sh
+```
+
+The launcher validates the configuration and starts **every** configured
+endpoint with `ngrok start --all`, including the existing ones. Ensure the
+configuration includes `nta-api`; the launcher does not add it. Both processes
+stop when the launcher is stopped or either process exits, so existing tunnels
+also stop. Use the
+ngrok agent separately if they must remain available independently of the API.
+Check the agent's displayed public URL, then request `<public-url>/health` to
+verify that the API is reachable.
+
+**Security:** The API endpoints have no authentication. Anyone with access to
+the public URL can call them; configure suitable ngrok access controls before
+exposing the service. Keep the ngrok configuration and credentials outside
+the repository. The local ngrok inspection interface may retain request data.
+
 ## Configuration
 
 Application configuration is defined in `config/config.json`:
