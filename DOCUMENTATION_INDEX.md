@@ -6,6 +6,9 @@ Complete guide to all documentation files and their purposes.
 
 ## 🎯 Start Here
 
+### Architecture
+- [ARCHITECTURE.md](ARCHITECTURE.md) - System component diagram and startup, update, realtime, and API request flows
+
 ### For First-Time Users
 1. **[README.md](README.md)** - Start with Quick Start section
 2. **[QUICK_REFERENCE.md](QUICK_REFERENCE.md)** - See all endpoints at a glance
